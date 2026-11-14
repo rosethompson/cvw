@@ -15,7 +15,8 @@
 ////////////////////////////////////////////////////////////////////////////////////////////////
 
 module ifu import cvw::*; #(parameter cvw_t P) (
-  input  logic                     clk, reset,
+  input  logic                     clk, reset, MemReset,
+  output logic                     InstrMemResetDone,
   input  logic                     StallF, StallD, StallE, StallM, StallW,
   input  logic                     FlushD, FlushE, FlushM, FlushW,
   output logic                     IFUStallF,                                // IFU stalls pipeline during a multicycle operation
@@ -278,7 +279,7 @@ module ifu import cvw::*; #(parameter cvw_t P) (
               .NUMSETS(P.ICACHE_WAYSIZEINBYTES*8/P.ICACHE_LINELENINBITS),
               .OFFSETLEN(OFFSETLEN), .SETLEN(SETLEN),
               .NUMWAYS(P.ICACHE_NUMWAYS), .LOGBWPL(AHBWLOGBWPL), .WORDLEN(32), .MUXINTERVAL(16), .READ_ONLY_CACHE(1))
-      icache(.clk, .reset, .FlushStage(FlushD), .Stall(GatedStallD),
+      icache(.clk, .reset, .MemReset, .MemResetDone(InstrMemResetDone), .FlushStage(FlushD), .Stall(GatedStallD),
              .FetchBuffer, .CacheBusAck(ICacheBusAck),
              .CacheBusAdr(ICacheBusAdr), .CacheStall(ICacheStallF),
              .CacheBusRW,
@@ -322,6 +323,7 @@ module ifu import cvw::*; #(parameter cvw_t P) (
       else assign InstrRawF = ShiftUncachedInstr;
       assign IFUHBURST = 3'b0;
       assign {ICacheMiss, ICacheAccess, ICacheStallF} = '0;
+      assign InstrMemResetDone = '1;
     end
 
     // mux between the alignments of uncached reads.
@@ -334,6 +336,7 @@ module ifu import cvw::*; #(parameter cvw_t P) (
             BusStall, CacheCommittedF, BusCommittedF, FetchBuffer} = '0;
     assign {ICacheStallF, ICacheMiss, ICacheAccess} = '0;
     assign InstrRawF = IROMInstrF;
+    assign InstrMemResetDone = '1;
   end
 
   assign IFUCacheBusStallF = ICacheStallF | BusStall;

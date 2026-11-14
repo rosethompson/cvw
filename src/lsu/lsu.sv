@@ -17,7 +17,8 @@
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 module lsu import cvw::*; #(parameter cvw_t P) (
-  input  logic                     clk, reset,
+  input  logic                     clk, reset, MemReset,
+  output logic                     DataMemResetDone,
   input  logic                     StallM, FlushM, StallW, FlushW,
   input  logic                     CommittedF,                           // IFU fetch in flight: the walker holds a fault until the trap
   output logic                     LSUStallM,                            // LSU stalls pipeline during a multicycle operation
@@ -357,7 +358,7 @@ module lsu import cvw::*; #(parameter cvw_t P) (
       cache #(.P(P), .PA_BITS(P.PA_BITS), .LINELEN(P.DCACHE_LINELENINBITS), .NUMSETS(P.DCACHE_WAYSIZEINBYTES*8/LINELEN),
               .OFFSETLEN(OFFSETLEN), .SETLEN(SETLEN),
               .NUMWAYS(P.DCACHE_NUMWAYS), .LOGBWPL(LLENLOGBWPL), .WORDLEN(CACHEWORDLEN), .MUXINTERVAL(P.LLEN), .READ_ONLY_CACHE(0)) dcache(
-        .clk, .reset, .Stall(GatedStallW & ~SelSpillE), .SelBusBeat, .FlushStage(LSUFlushW),
+        .clk, .reset, .MemReset, .MemResetDone(DataMemResetDone), .Stall(GatedStallW & ~SelSpillE), .SelBusBeat, .FlushStage(LSUFlushW),
         .CacheRW(CacheRWM),
         .FlushCache(FlushDCache), .NextSet(IEUAdrExtE[OFFSETLEN+SETLEN-1:0]), .PAdr(PAdrM),
         .ByteMask(ByteMaskSpillM), .BeatCount(BeatCount[AHBWLOGBWPL-1:AHBWLOGBWPL-LLENLOGBWPL]),
@@ -399,6 +400,7 @@ module lsu import cvw::*; #(parameter cvw_t P) (
       else assign ReadDataWordMuxM[P.XLEN-1:0] = FetchBuffer[P.XLEN-1:0];
       assign LSUHBURST = 3'b0;
       assign {DCacheStallM, DCacheCommittedM, DCacheMiss, DCacheAccess, DCacheReadDataWordM} = '0;
+      assign DataMemResetDone = '1;
     end
   end else begin : nobus // block: bus, only DTIM
     assign {LSUHWDATA, LSUHADDR, LSUHWRITE, LSUHSIZE, LSUHBURST, LSUHTRANS, LSUHWSTRB} = '0;
@@ -407,6 +409,7 @@ module lsu import cvw::*; #(parameter cvw_t P) (
     assign {LSUBusStallM, BusCommittedM} = '0;
     assign {DCacheMiss, DCacheAccess} = '0;
     assign {DCacheStallM, DCacheCommittedM} = '0;
+    assign DataMemResetDone = '1;
   end
 
   /////////////////////////////////////////////////////////////////////////////////////////////

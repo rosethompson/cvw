@@ -19,6 +19,8 @@
 module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   input  logic       clk,
   input  logic       reset,
+  input  logic       MemReset,
+  output logic       MemResetDone,
   // hazard and privilege unit
   input  logic       Stall,             // Stall the cache, preventing new accesses. In-flight access finished but does not return to READY
   input  logic       FlushStage,        // Pipeline flush of second stage (prevent writes and bus operations)
@@ -67,7 +69,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   logic              CMOZeroNoEviction;
   logic              StallConditions;
 
-  typedef enum logic [3:0] {STATE_ACCESS, // hit states
+  typedef enum logic [3:0] {STATE_RESET,
+                            STATE_ACCESS, // hit states
                            // miss states
                            STATE_FETCH,
                            STATE_WRITEBACK,
@@ -98,12 +101,15 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   flop #(1) resetDelayReg(.clk, .d(reset), .q(resetDelay));
 
   always_ff @(posedge clk)
-    if (reset | FlushStage)    CurrState <= STATE_ACCESS;
+    if      (MemReset)      CurrState <= STATE_RESET;
+    else if (FlushStage)    CurrState <= STATE_ACCESS;
     else CurrState <= NextState;
 
   always_comb begin
     NextState = STATE_ACCESS;
     case (CurrState)                                                                                        // exclusion-tag: icache state-case
+      STATE_RESET:           if (FlushAdrFlag)                                     NextState = STATE_ACCESS;
+                             else                                                  NextState = STATE_RESET;
       STATE_ACCESS:          if (InvalidateCache & ~InvalidateFlushStage)          NextState = STATE_ACCESS;          // exclusion-tag: dcache InvalidateCheck
                              else if (FlushCache & ~READ_ONLY_CACHE)               NextState = STATE_FLUSH;           // exclusion-tag: icache FLUSHStatement
                              else if (AnyMiss & (READ_ONLY_CACHE | ~LineDirty))    NextState = STATE_FETCH;           // exclusion-tag: icache FETCHStatement
@@ -127,7 +133,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                              else if (CacheBusAck)                                 NextState = STATE_ADDRESS_SETUP;
                              else                                                  NextState = STATE_FLUSH_WRITEBACK; // exclusion-tag: cachefsm-flush-writeback-wait
       // exclusion-tag-end: icache case
-      default:                                                                     NextState = STATE_ACCESS;
+      default:                                                                     NextState = STATE_RESET;
     endcase
   end
 
@@ -164,7 +170,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                         (CurrState == STATE_ACCESS & AnyMiss & LineDirty);
   // coverage off -item e 1 -fecexprrow 1
   // (state is always FLUSH_WRITEBACK when FlushWayFlag & CacheBusAck)
-  assign FlushAdrCntEn = (CurrState == STATE_FLUSH_WRITEBACK & FlushWayFlag & CacheBusAck) |
+  assign FlushAdrCntEn = (CurrState == STATE_RESET) |
+                         (CurrState == STATE_FLUSH_WRITEBACK & FlushWayFlag & CacheBusAck) |
                          (CurrState == STATE_FLUSH & FlushWayFlag & ~LineDirty);
   assign FlushWayCntEn = (CurrState == STATE_FLUSH & ~LineDirty) |
                          (CurrState == STATE_FLUSH_WRITEBACK & CacheBusAck);
@@ -196,5 +203,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                      resetDelay;
   assign SelFetchBuffer = CurrState == STATE_WRITE_LINE | CurrState == STATE_ADDRESS_SETUP;
   assign CacheEn = (~Stall | StallConditions) | (CurrState != STATE_ACCESS) | reset | InvalidateCache; // exclusion-tag: dcache CacheEn
+
+  assign MemResetDone = CurrState != STATE_RESET;
 
 endmodule // cachefsm

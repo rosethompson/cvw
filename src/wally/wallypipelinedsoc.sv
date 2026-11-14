@@ -55,6 +55,9 @@ module wallypipelinedsoc import cvw::*; #(parameter cvw_t P) (
   output logic [3:0]           PWMGPIO          // PWM GPIO output
 );
 
+  logic                       SyncReset;
+  logic                       DataMemResetDone, InstrMemResetDone;
+  logic                       MemReset;
   // Uncore signals
   logic [P.AHBW-1:0]          HRDATA;            // from AHB mux in uncore
   logic                       HRESP;             // response from AHB
@@ -63,10 +66,12 @@ module wallypipelinedsoc import cvw::*; #(parameter cvw_t P) (
   logic                       MExtInt, SExtInt;  // from PLIC
 
   // synchronize reset to SOC clock domain
-  synchronizer resetsync(.clk, .d(reset_ext), .q(reset));
+  synchronizer resetsync(.clk, .d(reset_ext), .q(SyncReset));
+
+  resetmanager resetmanager(.clk, .SyncReset, .DataMemResetDone, .InstrMemResetDone, .reset, .MemReset);
 
   // instantiate processor and internal memories
-  wallypipelinedcore #(P) core(.clk, .reset,
+  wallypipelinedcore #(P) core(.clk, .reset, .MemReset, .InstrMemResetDone, .DataMemResetDone,
     .MTimerInt, .MExtInt, .SExtInt, .MSwInt, .MTIME_CLINT,
     .HRDATA, .HREADY, .HRESP, .HCLK, .HRESETn, .HADDR, .HWDATA, .HWSTRB,
     .HWRITE, .HSIZE, .HBURST, .HPROT, .HTRANS, .HMASTLOCK, .ExternalStall
