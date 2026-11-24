@@ -48,10 +48,11 @@ as `make act` or `make periph` only after lint passes.
 
 ## Coverage before and after RTL changes
 
-Before making any RTL changes, run `lint-wally` and a successful
-`regression-wally` on the unchanged design. Only after regression passes,
-measure both code and functional coverage for each relevant supported
-configuration:
+### Pre-edit gate
+
+Before any RTL edit, on the unchanged design, run `lint-wally` first and
+then `regression-wally`. Only after both pass, run both coverage measurements
+for each relevant supported configuration:
 
 ```
 regression-wally --ccov <config>
@@ -65,15 +66,22 @@ coverage uses lockstep and requires its simulator and ImperasDV; functional
 coverage does not use lockstep. Keep the simulator, configuration, test
 selection, and exclusions consistent between baseline and comparison.
 
-Save the baseline full reports and relevant configuration, tool, and
-exclusion details in the session workspace before rerunning coverage, since
-reports are overwritten. For Questa, code coverage is in
+Check that both runs completed successfully and that their full reports
+contain the applicable RTL scopes and ACT covergroups. Before editing RTL
+or exclusions, save the baseline full reports in the session workspace
+along with the baseline revision, commands and exit statuses, configuration,
+simulator/version, test selection, and exclusions. Later runs overwrite
+reports. Missing baseline evidence is a blocker, not a post-edit task.
+
+For Questa, code coverage is in
 `sim/questa/cov/<config>_coverage_hierarchical.rpt` and detailed reports;
 functional coverage is in `sim/questa/fcov/<config>_fcov.log`. For VCS,
 consult `sim/vcs/cov/<config>_coverage_hierarchical.rpt` and the detailed
 reports under `sim/vcs/cov/<config>/report/`, and functional reports under
 `sim/vcs/fcov/<config>_fcov/report/`. Use full reports, not just uncovered
 reports, so 100% baseline values are retained.
+
+### Post-edit comparison
 
 After the RTL update, run lint and regression successfully, then run both
 coverage commands again for the same configurations. Compare code coverage
@@ -83,6 +91,10 @@ must be equal to or better than its baseline; overall totals alone are not
 enough. Investigate decreases, missing scopes or covergroups, changed
 denominators, and incomparable results rather than treating them as passes.
 Add or adjust relevant tests and repeat validation as needed.
+If the change requires updated coverage exclusions, retain a comparison
+with the baseline exclusions and report the effect of the revised
+exclusions separately. If no comparable result can be produced, report
+the blocker rather than treating exclusions as coverage gains.
 
 Report baseline and current values, the configuration and relevant report
 locations, and any decreases or missing evidence. If baseline regression,

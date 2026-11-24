@@ -1,0 +1,8 @@
+Do not enter plan mode in executing this prompt.
+Do not execute any destructive git commands that stash or undo any code changes.
+Do not make any assumptions or design decisions without asking me first.
+Do not implement any planned changes, scope is restricted to the explicitly mentioned document.
+
+You task is to create a markdown plan file in agent-plans based on cache-reset-plan.org.
+
+Be extremely specific to ensure that the implementing agent can get it right in a single pass. Identify any flaws in the instructions I have given for the plan or any risks or concerns that go along with implementing this.  Make note that any snag or design decision uncovered by the implementing agent must be resolved by user feedback and if the user is not available for a major change to be approved then the implementation must halt until the user returns.
