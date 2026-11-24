@@ -8,12 +8,16 @@ CORE-V-Wally (cvw) is a configurable, 5-stage pipelined RISC-V processor written
 
 ## Environment Setup
 
-Before doing anything, source the setup script (required every session):
-```bash
-source setup.sh
-```
+Before running project commands, use the shell configured for the current environment and source its matching setup script from the repository root:
 
-This sets `$WALLY` (repo root) and `$RISCV` (toolchain installation at `~/riscv` or `/opt/riscv`), and adds `$WALLY/bin` to `$PATH`. The Python tools in `bin/` run through `uv` (`#!/usr/bin/env -S uv run --script`).
+| Environment shell | Setup command |
+| --- | --- |
+| Bash, with a Bash-compatible site toolchain | `source ./setup.sh` |
+| `csh` or `tcsh`, with a C-shell site toolchain | `source ./setup.csh` (loads `./site-setup.csh` automatically) |
+
+Agents should use the environment's shell, not assume the command runner's default is correct. On a C-shell-only site, use `csh` or `tcsh` even if the command runner starts in Bash. Run setup and project commands in the same shell invocation; for example, `tcsh -c 'source ./setup.csh && lint-wally'`.
+
+Setup sets `$WALLY` (repo root) and `$RISCV` (toolchain directory), and adds `$WALLY/bin` to `$PATH`. The Python tools in `bin/` run through `uv` (`#!/usr/bin/env -S uv run --script`).
 
 ## Build and Test Commands
 
