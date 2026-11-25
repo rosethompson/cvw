@@ -58,7 +58,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   output logic       FlushWayCntEn,     // Enable the way counter during a flush
   output logic       FlushCntRst,       // Reset both flush counters
   output logic       SelFetchBuffer,    // Bypass the SRAM for a load hit by directly using the read data from the ahbcacheinterface's FetchBuffer
-  output logic       CacheEn            // Enable the cache memory arrays.  Disable hold read data constant
+  output logic       CacheEn,           // Enable the cache memory arrays.  Disable hold read data constant
+  output logic       InitCache          // Initialize all cache tag and data SRAMs to zero during STATE_RESET
 );
 
   logic              resetDelay;
@@ -70,6 +71,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   logic              StallConditions;
 
   typedef enum logic [3:0] {STATE_RESET,
+                            STATE_RESET_WAIT,
                             STATE_ACCESS, // hit states
                            // miss states
                            STATE_FETCH,
@@ -101,15 +103,17 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   flop #(1) resetDelayReg(.clk, .d(reset), .q(resetDelay));
 
   always_ff @(posedge clk)
-    if      (MemReset)      CurrState <= STATE_RESET;
-    else if (FlushStage)    CurrState <= STATE_ACCESS;
-    else CurrState <= NextState;
+    if      (MemReset)                               CurrState <= STATE_RESET;
+    else if (FlushStage & (CurrState != STATE_RESET)) CurrState <= STATE_ACCESS;
+    else                                             CurrState <= NextState;
 
   always_comb begin
     NextState = STATE_ACCESS;
     case (CurrState)                                                                                        // exclusion-tag: icache state-case
-      STATE_RESET:           if (FlushAdrFlag)                                     NextState = STATE_ACCESS;
+      STATE_RESET:           if (FlushAdrFlag)                                     NextState = STATE_RESET_WAIT;
                              else                                                  NextState = STATE_RESET;
+      STATE_RESET_WAIT:      if (resetDelay)                                       NextState = STATE_RESET_WAIT;
+                             else                                                  NextState = STATE_ACCESS;
       STATE_ACCESS:          if (InvalidateCache & ~InvalidateFlushStage)          NextState = STATE_ACCESS;          // exclusion-tag: dcache InvalidateCheck
                              else if (FlushCache & ~READ_ONLY_CACHE)               NextState = STATE_FLUSH;           // exclusion-tag: icache FLUSHStatement
                              else if (AnyMiss & (READ_ONLY_CACHE | ~LineDirty))    NextState = STATE_FETCH;           // exclusion-tag: icache FETCHStatement
@@ -138,14 +142,15 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   end
 
   // Signals back to the CPU
-  assign CacheCommitted = (CurrState != STATE_ACCESS) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP));
+  assign CacheCommitted = (CurrState != STATE_ACCESS) & (CurrState != STATE_RESET) & (CurrState != STATE_RESET_WAIT) & ~(READ_ONLY_CACHE & (CurrState == STATE_ADDRESS_SETUP));
   assign StallConditions = FlushCache | AnyMiss | (|CMOpM);                            // exclusion-tag: icache FlushCache
   assign CacheStall = (CurrState == STATE_ACCESS & StallConditions) | // exclusion-tag: icache StallStates
                       (CurrState == STATE_FETCH) |
                       (CurrState == STATE_WRITEBACK) |
                       (CurrState == STATE_WRITE_LINE) |  // this cycle writes the sram, must keep stalling so the next cycle can read the next hit/miss unless it's a write.
                       (CurrState == STATE_FLUSH) |
-                      (CurrState == STATE_FLUSH_WRITEBACK);
+                      (CurrState == STATE_FLUSH_WRITEBACK) |
+                      (CurrState == STATE_RESET_WAIT);
   // write enables internal to cache
   assign SetValid = CurrState == STATE_WRITE_LINE |
                     (CurrState == STATE_ACCESS & CMOZeroNoEviction) |
@@ -195,15 +200,18 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                       (CurrState == STATE_FETCH) |
                       (CurrState == STATE_WRITEBACK) |
                       (CurrState == STATE_WRITE_LINE) |
-                      resetDelay;
+                      resetDelay |
+                      (CurrState == STATE_RESET_WAIT);
   assign SelAdrTag = (CurrState == STATE_ACCESS & (AnyMiss | (|CMOpM))) | // exclusion-tag: icache SelAdrTag // changes if store delay hazard removed
                      (CurrState == STATE_FETCH) |
                      (CurrState == STATE_WRITEBACK) |
                      (CurrState == STATE_WRITE_LINE) |
-                     resetDelay;
+                     resetDelay |
+                     (CurrState == STATE_RESET_WAIT);
   assign SelFetchBuffer = CurrState == STATE_WRITE_LINE | CurrState == STATE_ADDRESS_SETUP;
   assign CacheEn = (~Stall | StallConditions) | (CurrState != STATE_ACCESS) | reset | InvalidateCache; // exclusion-tag: dcache CacheEn
 
+  assign InitCache = CurrState == STATE_RESET;
   assign MemResetDone = CurrState != STATE_RESET;
 
 endmodule // cachefsm

@@ -19,7 +19,8 @@
 
 // WIDTH is number of bits in one "word" of the memory, DEPTH is number of such words
 
-module ram1p1rwe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 44) (
+module ram1p1rwe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 44,
+                                  parameter bit POISON_INIT = 1'b0) (
   input  logic                     clk,
   input  logic                     ce,
   input  logic [$clog2(DEPTH)-1:0] addr,
@@ -57,6 +58,15 @@ module ram1p1rwe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 44
     // The version with byte write enables correctly infers block ram.
 
     bit [WIDTH-1:0] RAM[DEPTH-1:0];
+
+    // synthesis translate_off
+    if (POISON_INIT && !USE_SRAM) begin : poisoninit
+      localparam logic [WIDTH-1:0] POISON = WIDTH'({((WIDTH+31)/32){32'hA5A5_CC33}});
+      initial
+        for (int s = 0; s < DEPTH; s++)
+          RAM[s] = POISON;
+    end
+    // synthesis translate_on
 
     // Combinational read: register address and read after clock edge
     logic [$clog2(DEPTH)-1:0] addrd;

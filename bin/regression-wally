@@ -134,6 +134,7 @@ derivconfigtests = [
         ["noicache_rv64gc", "rv64i", ["rv64i/I"]],
         ["nodcache_rv64gc", "rv64i", ["rv64i/I"]],
         ["nocache_rv64gc", "rv64i", ["rv64i/I"]],
+        ["asymcache_rv64gc", "rv64gc", ["rv64i/I"]],
 
         # Atomic variants
         ["zaamo_rv64gc", "rv64gc", ["rv64i/I", "rv64i/Zaamo"]],
@@ -411,7 +412,7 @@ def addTestsByDir(testDir, config, sim, coverStr, configs, lockstepMode=0, breke
         sys.exit(1)
 
     sim_logdir = f"{regressionDir}/{sim}/logs/"
-    cmdPrefix = ["wsim", "--sim", sim, *coverStr.split(), *shlex.split(flags), config]
+    cmdPrefix = ["wsim", "--sim", sim, *coverStr.split(), *shlex.split(flags)]
     passed = "All tests ran without failures"
     if lockstepMode:
         gs = "Mismatches            : 0"
@@ -441,7 +442,7 @@ def addTestsByDir(testDir, config, sim, coverStr, configs, lockstepMode=0, breke
                     print(f"{bcolors.WARNING}Running waived test {shortelf} without lockstep{bcolors.ENDC}")
                 sim_log = f"{sim_logdir}{config}_{shortelf}.log"
                 configs.append(TestCase(name=file, variant=config,
-                                        cmd=[*cmdPrefix, *([] if waived or not lockstepMode else ["--lockstep"]), elf],
+                                        cmd=[*cmdPrefix, *([] if waived or not lockstepMode else ["--lockstep"]), config, elf],
                                         log=sim_log, grepstr=passed if waived else gs, ucdb=ucdb, elfs=(elf,)))
         else:
             name = f"{parent}_{leaf}" # matches the name wsim derives for a directory
@@ -458,7 +459,7 @@ def addTestsByDir(testDir, config, sim, coverStr, configs, lockstepMode=0, breke
                     continue
                 target = [dirpath] if len(runs) == 1 else [*group, "--name", runname]
                 sim_log = f"{sim_logdir}{config}_{runname}.log"
-                configs.append(TestCase(name=runname, variant=config, cmd=[*cmdPrefix, *target], log=sim_log,
+                configs.append(TestCase(name=runname, variant=config, cmd=[*cmdPrefix, config, *target], log=sim_log,
                                         grepstr=gs, ucdb=ucdb, elfs=tuple(group)))
     if reused:
         print(f"{bcolors.OKCYAN}{config}: reusing coverage for {len(reused)} up-to-date runs in {os.path.basename(testDir)}{bcolors.ENDC}")

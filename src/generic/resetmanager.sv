@@ -1,5 +1,5 @@
 ///////////////////////////////////////////
-// resermanager.sv
+// resetmanager.sv
 //
 // Written:  Rose Thompson rose@rosethompson.net Nov 12 2026
 // Modified:
@@ -18,20 +18,16 @@
 
 module resetmanager import cvw::*;
   (
-   input logic  clk,
-   input logic  SyncReset,
-   input logic  DataMemResetDone,
-   input logic  InstrMemResetDone,
+   input  logic clk,
+   input  logic SyncReset,
+   input  logic DataMemResetDone,
+   input  logic InstrMemResetDone,
    output logic reset,
    output logic MemReset);
 
-  logic InstrMemResetDoneD;
-  logic InstrMemResetDoneRise;
-  logic DataMemResetDoneD;
-  logic DataMemResetDoneRise;
-
-  logic MemResetEarly;
-  logic MemResetFSM;
+  logic DoneRst;
+  logic InstrMemResetDoneNext, InstrMemResetDoneD;
+  logic DataMemResetDoneNext, DataMemResetDoneD;
   logic MainReset;
 
   typedef enum logic {STATE_RESET, STATE_DONE} statetype;
@@ -44,26 +40,25 @@ module resetmanager import cvw::*;
 
   always_comb begin
     NextState = CurrState;
-    case(CurrState)
-      STATE_RESET: if(InstrMemResetDoneD & DataMemResetDoneD) NextState = STATE_DONE;
-      else NextState = STATE_RESET;
-      STATE_DONE: NextState = STATE_DONE;
-      default: NextState = STATE_RESET;
+    case (CurrState)
+      STATE_RESET: if (InstrMemResetDoneD & DataMemResetDoneD) NextState = STATE_DONE;
+                   else                                        NextState = STATE_RESET;
+      STATE_DONE:                                              NextState = STATE_DONE;
+      default:                                                 NextState = STATE_RESET;
     endcase
   end
 
-  // rising edge detector
-  flopr #(1) datamemresetdonereg (clk, SyncReset, DataMemResetDone | DataMemResetDoneD, DataMemResetDoneD);
-  assign DataMemResetDoneRise = DataMemResetDoneD;
+  // Clear done latches through the delayed reset so stale done flags cannot be latched.
+  assign DoneRst = SyncReset | MemReset;
+  assign DataMemResetDoneNext = DataMemResetDone | DataMemResetDoneD;
+  assign InstrMemResetDoneNext = InstrMemResetDone | InstrMemResetDoneD;
 
-  flopr #(1) instrmemresetdonereg (clk, SyncReset, InstrMemResetDone | InstrMemResetDoneD, InstrMemResetDoneD);
-  assign InstrMemResetDoneRise = InstrMemResetDoneD;
+  flopr #(1) datamemresetdonereg(clk, DoneRst, DataMemResetDoneNext, DataMemResetDoneD);
+  flopr #(1) instrmemresetdonereg(clk, DoneRst, InstrMemResetDoneNext, InstrMemResetDoneD);
 
-  // FSM Outputs
-  assign MainReset = CurrState == STATE_RESET | SyncReset;
-  assign MemResetEarly  = SyncReset;
+  assign MainReset = CurrState == STATE_RESET;
 
   flops #(1) outputresetregmain(clk, SyncReset, MainReset, reset);
-  flops #(1) outputresetremem(clk, SyncReset, MemResetEarly, MemReset);
+  flop  #(1) outputresetremem(clk, SyncReset, MemReset);
 
 endmodule

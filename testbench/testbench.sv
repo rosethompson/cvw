@@ -33,6 +33,7 @@ module testbench;
   parameter D_CACHE_ADDR_LOGGER=0;
   parameter RVVI_SYNTH_SUPPORTED=0;
   parameter MAKE_VCD=0;
+  parameter bit CACHE_RESET_SHORT_PULSE=0;
 
   // TREK Requires a license for the Breker tool. See tests/breker/README.md for details
   `ifdef USE_TREK_DV
@@ -222,6 +223,8 @@ module testbench;
                            STATE_RUN_TEST,
                            STATE_END_TEST,
                            STATE_VALIDATE,
+                           STATE_SHORT_RESET,
+                           STATE_SHORT_RESET_WAIT,
                            STATE_INCR_TEST} statetype;
   statetype CurrState, NextState;
   logic        TestBenchReset;
@@ -229,6 +232,7 @@ module testbench;
   logic        LoadMem;
   logic        ResetCntEn;
   logic        ResetCntRst;
+  logic        ShortResetPending, ShortResetReleased;
 
   string  elffilename, memfilename, bootmemfilename, uartoutfilename;
   logic [P.XLEN-1:0] tohost_addr, begin_signature_addr; // for the test being run; 0 if it lacks the symbol
@@ -260,7 +264,11 @@ module testbench;
       STATE_RUN_TEST:        if(TestComplete)     NextState = STATE_END_TEST;
                              else                 NextState = STATE_RUN_TEST;
       STATE_END_TEST:                             NextState = STATE_VALIDATE;
-      STATE_VALIDATE:                             NextState = STATE_INIT_TEST;
+      STATE_VALIDATE:        if (ShortResetPending) NextState = STATE_SHORT_RESET;
+                             else                   NextState = STATE_INIT_TEST;
+      STATE_SHORT_RESET:                            NextState = STATE_SHORT_RESET_WAIT;
+      STATE_SHORT_RESET_WAIT: if (ShortResetReleased) NextState = STATE_INIT_TEST;
+                              else                    NextState = STATE_SHORT_RESET_WAIT;
       STATE_INCR_TEST:                            NextState = STATE_INIT_TEST;
       default:                                    NextState = STATE_TESTBENCH_RESET;
     endcase
@@ -268,7 +276,7 @@ module testbench;
   // fsm output control logic
   assign reset_ext = CurrState == STATE_TESTBENCH_RESET | CurrState == STATE_INIT_TEST |
                      CurrState == STATE_RESET_MEMORIES | CurrState == STATE_RESET_MEMORIES2 |
-                     CurrState == STATE_LOAD_MEMORIES | CurrState ==STATE_RESET_TEST;
+                     CurrState == STATE_LOAD_MEMORIES | CurrState ==STATE_RESET_TEST | CurrState == STATE_SHORT_RESET;
   // this initialization is very expensive, only do it for coremark.
   assign ResetMem = (CurrState == STATE_RESET_MEMORIES | CurrState == STATE_RESET_MEMORIES2) & TEST == "coremark";
   assign LoadMem = CurrState == STATE_LOAD_MEMORIES;
@@ -280,6 +288,76 @@ module testbench;
 
   // fsm reset counter
   counter #(3) RstCounter(clk, ResetCntRst, ResetCntEn, ResetCount);
+
+  if (CACHE_RESET_SHORT_PULSE) begin : shortresetcheck
+    typedef enum logic [1:0] {WAIT_SYNC, CHECK_STALE, CHECK_SWEEP, WAIT_RELEASE} shortresetstate;
+    shortresetstate Phase;
+    int unsigned WaitCycles;
+    logic SawReset;
+
+    initial begin
+      #1;
+      if (!(P.BUS_SUPPORTED && P.ICACHE_SUPPORTED && P.DCACHE_SUPPORTED && !P.USE_SRAM && NumTests > 1))
+        $fatal(1, "CACHE_RESET_SHORT_PULSE requires behavioral I$/D$ and at least two ELFs");
+    end
+
+    assign ShortResetReleased = SawReset && !reset;
+    always_ff @(posedge clk)
+      if (TestBenchReset) ShortResetPending <= 1'b0;
+      else if (EndTest)   ShortResetPending <= test == 0;
+
+    always @(posedge clk) begin
+      if (CurrState == STATE_SHORT_RESET) begin
+        Phase <= WAIT_SYNC;
+        WaitCycles <= 0;
+        SawReset <= 1'b0;
+      end else if (CurrState == STATE_SHORT_RESET_WAIT) begin
+        if (WaitCycles == 127 && !ShortResetReleased)
+          $fatal(1, "One-cycle cache warm reset timed out after 128 cycles");
+        WaitCycles <= WaitCycles + 1;
+        if (reset) SawReset <= 1'b1;
+
+        case (Phase)
+          WAIT_SYNC: if (dut.SyncReset) begin
+            assert (!dut.MemReset && !reset)
+              else $fatal(1, "One-cycle cache warm reset was not applied to a running system");
+            Phase <= CHECK_STALE;
+          end
+          CHECK_STALE: begin
+            assert (!dut.SyncReset && dut.MemReset && reset &&
+                    dut.InstrMemResetDone && dut.DataMemResetDone &&
+                    !dut.resetmanager.InstrMemResetDoneD && !dut.resetmanager.DataMemResetDoneD)
+              else $fatal(1, "One-cycle cache warm reset did not present both stale done flags at edge B");
+            Phase <= CHECK_SWEEP;
+          end
+          CHECK_SWEEP: begin
+            assert (!dut.SyncReset && !dut.MemReset && reset &&
+                    !dut.InstrMemResetDone && !dut.DataMemResetDone &&
+                    !dut.resetmanager.InstrMemResetDoneD && !dut.resetmanager.DataMemResetDoneD)
+              else $fatal(1, "One-cycle cache warm reset did not reject stale done flags and start both sweeps");
+            Phase <= WAIT_RELEASE;
+          end
+          WAIT_RELEASE: begin
+            assert (!dut.SyncReset && !dut.MemReset &&
+                    (reset || (dut.InstrMemResetDone && dut.DataMemResetDone)))
+              else $fatal(1, "One-cycle cache warm reset repeated or released before both sweeps completed");
+          end
+          default: $fatal(1, "Invalid one-cycle cache warm reset monitor state");
+        endcase
+        if (ShortResetReleased)
+          assert (Phase == WAIT_RELEASE)
+            else $fatal(1, "One-cycle cache warm reset released before the stale done check completed");
+      end
+    end
+
+    // Print after the SRAM checker has sampled the reset release.
+    always @(posedge clk)
+      if (SelectTest && ShortResetPending && ShortResetReleased)
+        $display("SUCCESS! One-cycle cache warm reset rejected stale done flags and completed both SRAM sweeps.");
+  end else begin : noshortresetcheck
+    assign ShortResetPending = 1'b0;
+    assign ShortResetReleased = 1'b0;
+  end
 
   ////////////////////////////////////////////////////////////////////////////////
   // Find the test vector files and populate the PC to function label converter
@@ -615,6 +693,7 @@ module testbench;
                                       dut.core.ifu.PCM, InstrM, dut.core.lsu.IEUAdrM, dut.core.lsu.StallW, InstrMName);
   riscvassertions       #(P) riscvassertions();     // check assertions for a legal architectural configuration
   riscvassertions_wally #(P) riscvassertions_wally();  // check assertions for a legal microarchitectural configuration
+  cacheresetcheck       #(P) cacheresetcheck(.clk, .reset, .MemReset(dut.MemReset));
   loggers #(P, PrintHPMCounters, I_CACHE_ADDR_LOGGER, D_CACHE_ADDR_LOGGER, BPRED_LOGGER)
     loggers (clk, reset, EndTest, memfilename, sim_log_prefix, TEST);
 

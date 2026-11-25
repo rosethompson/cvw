@@ -24,10 +24,11 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   input  logic                        FlushStage,     // Pipeline flush of second stage (prevent writes and bus operations)
   input  logic                        InvalidateFlushStage, // Flush of the stage issuing InvalidateCache (suppresses the invalidate)
   input  logic                        CacheEn,        // Enable the cache memory arrays.  Disable hold read data constant
+  input  logic                        InitCache,      // Initialize tag and data SRAM arrays to zero on reset
   input  logic [$clog2(NUMSETS)-1:0]  CacheSetData,   // Data array set, the output of the address select mux: NextSet, PAdr, or FlushAdr
   input  logic [$clog2(NUMSETS)-1:0]  CacheSetTag,    // Tag array set, the output of the address select mux: NextSet, PAdr, or FlushAdr
   input  logic [PA_BITS-1:0]          PAdr,           // Physical address
-  input  logic [LINELEN-1:0]          LineWriteData,  // Final data written to cache (D$ only)
+  input  logic [LINELEN-1:0]          LineWriteData,  // Final data written to cache
   input  logic                        SetValid,       // Set the valid bit in the selected way and set
   input  logic                        ClearValid,     // Clear the valid bit in the selected way and set
   input  logic                        SetDirty,       // Set the dirty bit in the selected way and set
@@ -53,6 +54,9 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   logic                               Dirty;
   logic                               SelectedDirty;
   logic                               SelectedWriteWordEn;
+  logic                               DataWriteEn;
+  logic                               TagWriteEn;
+  logic [TAGLEN-1:0]                  TagWriteData;
   logic [LINELEN/8-1:0]               FinalByteMask;
   logic                               SetValidEN, ClearValidEN;
   logic                               SetValidWay;
@@ -82,19 +86,23 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   assign SetDirtyWay = SetDirty & SelectedWay;                                 // exclusion-tag: icache SetDirtyWay
   assign ClearDirtyWay = ClearDirty & SelectedWay;
   assign SelectedWriteWordEn = (SetValidWay | SetDirtyWay) & ~FlushStage;  // exclusion-tag: icache SelectedWriteWordEn
+  assign DataWriteEn = SelectedWriteWordEn | InitCache;
   assign SetValidEN = SetValidWay & ~FlushStage;                           // exclusion-tag: cache SetValidEN
+  assign TagWriteEn = SetValidEN | InitCache;
+  assign TagWriteData = InitCache ? '0 : PAdr[PA_BITS-1:OFFSETLEN+INDEXLEN];
   assign ClearValidEN = ClearValidWay & ~FlushStage;                       // exclusion-tag: cache ClearValidEN
 
   // If writing the whole line set all write enables to 1, else only set the correct word.
-  assign FinalByteMask = SetValidWay ? '1 : LineByteMask; // OR
+  assign FinalByteMask = (SetValidWay | InitCache) ? '1 : LineByteMask;
 
   /////////////////////////////////////////////////////////////////////////////////////////////
   // Tag Array
   /////////////////////////////////////////////////////////////////////////////////////////////
 
-  ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(TAGLEN)) CacheTagMem(.clk, .ce(CacheEn),
+  ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(TAGLEN),
+              .POISON_INIT(!P.USE_SRAM)) CacheTagMem(.clk, .ce(CacheEn),
     .addr(CacheSetTag), .dout(ReadTag),
-    .din(PAdr[PA_BITS-1:OFFSETLEN+INDEXLEN]), .we(SetValidEN));
+    .din(TagWriteData), .we(TagWriteEn));
 
   // AND portion of distributed tag multiplexer
   assign TagWay = SelectedWay ? ReadTag : 0; // AND part of AOMux
@@ -115,15 +123,17 @@ module cacheway import cvw::*; #(parameter cvw_t P,
 
   for (words = 0; words < NUMSRAM; words++) begin : word
     if (READ_ONLY_CACHE) begin : wordram // no byte-enable needed for i$.
-      ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(P.CACHE_SRAMLEN)) CacheDataMem(.clk, .ce(CacheEn), .addr(CacheSetData),
+      ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(P.CACHE_SRAMLEN),
+                  .POISON_INIT(!P.USE_SRAM)) CacheDataMem(.clk, .ce(CacheEn), .addr(CacheSetData),
         .dout(ReadDataLine[P.CACHE_SRAMLEN*(words+1)-1:P.CACHE_SRAMLEN*words]),
         .din(LineWriteData[P.CACHE_SRAMLEN*(words+1)-1:P.CACHE_SRAMLEN*words]),
-        .we(SelectedWriteWordEn));
+        .we(DataWriteEn));
     end else begin : wordram // D$ needs byte enables
-      ram1p1rwbe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(P.CACHE_SRAMLEN)) CacheDataMem(.clk, .ce(CacheEn), .addr(CacheSetData),
+      ram1p1rwbe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(P.CACHE_SRAMLEN),
+                   .POISON_INIT(!P.USE_SRAM)) CacheDataMem(.clk, .ce(CacheEn), .addr(CacheSetData),
         .dout(ReadDataLine[P.CACHE_SRAMLEN*(words+1)-1:P.CACHE_SRAMLEN*words]),
         .din(LineWriteData[P.CACHE_SRAMLEN*(words+1)-1:P.CACHE_SRAMLEN*words]),
-        .we(SelectedWriteWordEn), .bwe(FinalByteMask[SRAMLENINBYTES*(words+1)-1:SRAMLENINBYTES*words]));
+        .we(DataWriteEn), .bwe(FinalByteMask[SRAMLENINBYTES*(words+1)-1:SRAMLENINBYTES*words]));
     end
   end
 

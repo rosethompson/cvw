@@ -439,6 +439,9 @@ INSTR_CLASS_PRED          0
 
 # Cache configurations
 
+deriv asymcache_rv64gc rv64gc
+ICACHE_WAYSIZEINBYTES 32'd2048
+
 deriv noicache_rv32gc rv32gc
 ICACHE_SUPPORTED    0
 SV32_SUPPORTED      0
