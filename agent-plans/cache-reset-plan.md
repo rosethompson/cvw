@@ -24,7 +24,7 @@ Write `'0` to every set and way of the L1 instruction and data cache tag and dat
   1. Reusing `FlushAdr` (`FlushAdrReg` / `FlushAdrMux` in `src/cache/cache.sv`) to scan all cache sets on reset (out-of-order set scanning `1, 2, ..., NUMSETS-1, 0` is explicitly acceptable).
   2. Sequencing memory reset (`MemReset`) and system reset (`reset`) via `src/generic/resetmanager.sv` using `InstrMemResetDone` and `DataMemResetDone`, ensuring every reset output of `resetmanager` comes directly from a flop.
   3. Completing the cache FSM, datapath, and way-write logic in `src/cache/cachefsm.sv`, `src/cache/cache.sv`, and `src/cache/cacheway.sv`.
-  4. Adding simulation-only SRAM poison-on-reset + zero-verification in `testbench/common/cacheresetcheck.sv` (instantiated in `testbench/testbench.sv`).
+  4. Adding simulation-only startup poisoning inside the behavioral cache RAM models and a read-only sweep-write and zero-content checker in `testbench/common/cacheresetcheck.sv` (instantiated in `testbench/testbench.sv`).
   5. Passing `lint-wally`, targeted Verilator/Questa simulations, and full `regression-wally`.
   6. Adding one asymmetric `rv64gc` derivative and registering it in nightly regression (§5.8).
 - **Explicitly Out of Scope**: Ignore `#cache-reset-plan.org#` (a stale Emacs autosave from an earlier draft). Do **not** merge `ValidBits` or `DirtyBits` into the Tag SRAM array, do **not** initialize branch predictor SRAMs, and do **not** alter `cacheLRU` reset behavior (`cacheLRU` and `ValidBits` are already flip-flop arrays cleared by `reset`). Defer code-coverage exclusion and test-selection changes to a separate plan (§5.7).
@@ -78,7 +78,7 @@ In `src/cache/cachefsm.sv` (line 112):
 ### Flaw 4: Behavioral SRAM Models Initialize to `0` at Time 0, Masking Broken Reset Logic
 In `src/generic/mem/ram1p1rwe.sv` (line 52) and `src/generic/mem/ram1p1rwbe.sv` (line 64), the behavioral SRAM array is declared as 2-state `bit [WIDTH-1:0] RAM[DEPTH-1:0];`.
 - In SystemVerilog, `bit` initializes to `'0` at simulation time 0!
-- Consequently, `regression-wally` (which uses `USE_SRAM = 0` behavioral RAMs in Verilator) **cannot detect a completely non-functional SRAM reset on cold boot** unless the testbench actively poisons the behavioral cache Tag and Data RAMs before the sweep and asserts they are all `'0` when `reset` deasserts!
+- Consequently, `regression-wally` (which uses `USE_SRAM = 0` behavioral RAMs in Verilator) **cannot detect a completely non-functional SRAM reset on cold boot** unless those RAMs start with nonzero contents and the checker asserts that they are all `'0` when `reset` deasserts.
 - Note also that `cache-rest-plan.org` Require­ment 5 ("Must pass `regression-wally`") is necessary but **not sufficient** on its own without this testbench check.
 
 ---
@@ -138,15 +138,17 @@ Let `N` be the largest set count among the enabled caches. `B+k` is the
 independently of the other cache. Each disabled cache supplies a constant
 done indication, which is latched at `B+1`.
 
+The behavioral cache RAMs start poisoned at simulation time zero (§5.5).
+No testbench action rewrites them before a cold or warm sweep.
+
 | Edge | Before edge | Action at edge / after edge |
 | --- | --- | --- |
-| Falling edge after `B` | Testbench FSM has armed poisoning and sampled `MemReset=1` at `B`; current `MemReset=0`. | Checker consumes the testbench's `CachePoisonPhase` signal and poisons tag and data RAMs once, before the first post-`MemReset` sweep write. |
 | `B+1` through `B+n-1` (per cache) | `MemReset=0`, `STATE_RESET`, `InitCache=1`, `MemResetDone=0`. On `B+k`, `NextFlushAdr=k-1` and `FlushAdr=k`. | Write zero to all tag and data ways of set `k` and advance `NextFlushAdr` to `k`. System `reset` remains high. |
 | `B+n` (per cache) | `NextFlushAdr=n-1`, `FlushAdr=0`, `FlushAdrFlag=1`, `InitCache=1`. | Write zero to all ways of set `0`. The counter wraps to zero and the cache enters `STATE_RESET_WAIT`; `InitCache=0`, `MemResetDone=1`. An earlier-finishing cache waits here while the other cache continues. |
 | `B+N+1` | Both raw done inputs are high; system `reset=1`. | The manager latches the last done indication. Both done latches are now high; the manager is still in `STATE_RESET`. |
 | `B+N+2` | Manager sees both done latches high; system `reset=1`. | Manager enters `STATE_DONE`; `MainReset=0`. The registered system `reset` is still high. |
 | `B+N+3` | `MainReset=0`, `reset=1`, `resetDelay=1`. | System `reset` falls (`HRESETn=1`). Caches stay in `STATE_RESET_WAIT` with `resetDelay=1`; the I$ stall holds the fetch PC at `RESET_VECTOR`. |
-| `B+N+4` | `reset=0`, `resetDelay=1`; the checker sees `ResetFallingEdge=1`. | Checker verifies the RAMs and valid bits. `resetDelay` falls; caches remain in `STATE_RESET_WAIT` for this edge. |
+| `B+N+4` | `reset=0`, `resetDelay=1`; the checker sees `ResetFallingEdge=1`. | Checker verifies that all sets, ways, and byte lanes were written during the sweep and that the RAMs and valid bits are zero. `resetDelay` falls; caches remain in `STATE_RESET_WAIT` for this edge. |
 | `B+N+5` | `resetDelay=0`, caches still in `STATE_RESET_WAIT`, with the SRAM address selectors set for the current address. | SRAM address registers capture the current set (the reset-vector set for I$); caches enter `STATE_ACCESS`. Normal cache access starts after this edge. |
 
 For `asymcache_rv64gc`, the I$ completes at `B+32`, the D$ completes at
@@ -417,6 +419,7 @@ and near `CacheEn`:
   - `FinalByteMask = (SetValidWay | InitCache) ? '1 : LineByteMask;`
 - **Crucial**: Keep `SetValidEN` itself unchanged (`SetValidWay & ~FlushStage`) so `ValidBits[CacheSetData] <= SetValidWay` at line 139 is **never** triggered during `InitCache`!
 - Connect `.din(TagWriteData)` and `.we(TagWriteEn)` on `CacheTagMem`, and `.we(DataWriteEn)` on both `CacheDataMem` branches (all direct signal references per `.github/instructions/module-port-connections.instructions.md`).
+- Enable the simulation-only `POISON_INIT` parameter from §5.5 on the cache tag and both cache data RAM instantiations only when `P.USE_SRAM == 0`.
 
 **Exact edits in `src/cache/cacheway.sv`**:
 
@@ -463,7 +466,8 @@ and near `CacheEn`:
   // Tag Array
   /////////////////////////////////////////////////////////////////////////////////////////////
 
-  ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(TAGLEN)) CacheTagMem(.clk, .ce(CacheEn),
+  ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(TAGLEN),
+              .POISON_INIT(!P.USE_SRAM)) CacheTagMem(.clk, .ce(CacheEn),
     .addr(CacheSetTag), .dout(ReadTag),
     .din(TagWriteData), .we(TagWriteEn));
 ```
@@ -472,12 +476,14 @@ and near `CacheEn`:
 ```systemverilog
   for (words = 0; words < NUMSRAM; words++) begin : word
     if (READ_ONLY_CACHE) begin : wordram // no byte-enable needed for i$.
-      ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(P.CACHE_SRAMLEN)) CacheDataMem(.clk, .ce(CacheEn), .addr(CacheSetData),
+      ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(P.CACHE_SRAMLEN),
+                  .POISON_INIT(!P.USE_SRAM)) CacheDataMem(.clk, .ce(CacheEn), .addr(CacheSetData),
         .dout(ReadDataLine[P.CACHE_SRAMLEN*(words+1)-1:P.CACHE_SRAMLEN*words]),
         .din(LineWriteData[P.CACHE_SRAMLEN*(words+1)-1:P.CACHE_SRAMLEN*words]),
         .we(DataWriteEn));
     end else begin : wordram // D$ needs byte enables
-      ram1p1rwbe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(P.CACHE_SRAMLEN)) CacheDataMem(.clk, .ce(CacheEn), .addr(CacheSetData),
+      ram1p1rwbe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(P.CACHE_SRAMLEN),
+                   .POISON_INIT(!P.USE_SRAM)) CacheDataMem(.clk, .ce(CacheEn), .addr(CacheSetData),
         .dout(ReadDataLine[P.CACHE_SRAMLEN*(words+1)-1:P.CACHE_SRAMLEN*words]),
         .din(LineWriteData[P.CACHE_SRAMLEN*(words+1)-1:P.CACHE_SRAMLEN*words]),
         .we(DataWriteEn), .bwe(FinalByteMask[SRAMLENINBYTES*(words+1)-1:SRAMLENINBYTES*words]));
@@ -487,24 +493,42 @@ and near `CacheEn`:
 
 ---
 
-### 5.5 `testbench/common/cacheresetcheck.sv` (New File) & `testbench/testbench.sv`
+### 5.5 Behavioral RAM Startup Poisoning and Read-Only Reset Checker
 **Why**:
-- Because `ram1p1rwe.sv` and `ram1p1rwbe.sv` use 2-state `bit` arrays that default to `0` at simulation start, poison every behavioral tag and data RAM entry once, on the **first falling clock edge after `dut.MemReset` deasserts**. Check every SRAM and `ValidBits` entry at the first rising clock edge after system reset deasserts.
-- Repeat `32'hA5A5_CC33` across each tag or data entry and keep the low bits when the entry width is not a multiple of 32. Every byte of the pattern is nonzero, so a missed D$ byte write leaves a nonzero value.
-- The `testbench.sv` FSM owns and arms the one-shot poison phase. The testbench samples `dut.MemReset` on the rising clock edge and drives `CachePoisonPhase` only when armed and the sampled value is high but the current value is low. The checker only consumes this signal on the falling edge, after any held-reset writes and before the first sweep write.
+- The behavioral RAMs use 2-state `bit` arrays that default to zero. Initialize each cache tag and data array to a nonzero pattern once at simulation time zero, inside the RAM module. The testbench and checker must never write the RAM arrays.
+- Check every SRAM and `ValidBits` entry at the first rising clock edge after system reset deasserts. Independently require a write to each tag and data SRAM entry and every D$ data byte lane during the sweep. This catches skipped writes even if the entry was already zero, including set `1` on a held cold reset and any untouched set on a warm reset.
 - Simulator file lists (`sim/verilator/Makefile`, `sim/questa/wally-compile.do`, `sim/vcs/run_vcs`, `sim/xcelium/wally.xrun`) already glob `${WALLY}/testbench/common/*.sv` automatically — **no simulator build scripts need file-list edits**.
 - **Important SystemVerilog elaboration requirement**: `CacheWays[w]` and `word[wd]` are generate arrays and **must** be indexed by `genvar` loops (`for (genvar w = ...)`), whereas `RAM[s]` is an unpacked array indexed by an `int s` runtime loop. Guarding with `if (P.BUS_SUPPORTED & P.ICACHE_SUPPORTED & !P.USE_SRAM)` and `if (P.BUS_SUPPORTED & P.DCACHE_SUPPORTED & !P.USE_SRAM)` guarantees hierarchical paths exist only in configurations that instantiate behavioral cache RAMs.
 
-**1. Create new file `testbench/common/cacheresetcheck.sv`**:
+**1. Initialize the arrays locally in `src/generic/mem/ram1p1rwe.sv` and `src/generic/mem/ram1p1rwbe.sv`**:
+
+Append a default-off `parameter bit POISON_INIT = 1'b0` to each module's parameter list. In the existing behavioral `ram` generate branch, add the following nested generate block. Leave the `RAM` declaration in `ram` so its hierarchy path is unchanged. The width cast keeps the low bits of the repeated pattern; each byte is nonzero so a missed D$ byte write can be detected on cold reset.
+
+```systemverilog
+    // synthesis translate_off
+    if (POISON_INIT && !USE_SRAM) begin : poisoninit
+      localparam logic [WIDTH-1:0] POISON = WIDTH'({((WIDTH+31)/32){32'hA5A5_CC33}});
+      initial
+        for (int s = 0; s < DEPTH; s++)
+          RAM[s] = POISON;
+    end
+    // synthesis translate_on
+```
+
+In `ram1p1rwbe`, also require `!PRELOAD_ENABLED` in the generate condition so the poison and FPGA preload cannot both initialize the array. Enable the parameter only on the cache instances shown in §5.4. Keep macro paths, normal clocked writes, and non-cache RAM behavior unchanged.
+
+**2. Create new file `testbench/common/cacheresetcheck.sv`**:
+
+Give each RAM instance its own write bitmap. Sample its actual `ce`, `we`, `addr`, and (for D$ data) `bwe` ports on the rising edge, just as the behavioral RAM does. Clear the bitmap on every sampled high `MemReset`, including edge `B`, so held-reset writes never count. Count writes from `B+1` while system reset remains high. Use a single always-enabled lane for tag and I$ data RAMs; OR in the sampled byte mask for D$ data RAMs. At reset release, require every lane of every set to have been written, separately from the contents check.
+
 ```systemverilog
 ///////////////////////////////////////////
 // cacheresetcheck.sv
 //
 // Written: Rose Thompson rose@rosethompson.net
 //
-// Purpose: Poison behavioral L1 I$/D$ tag and data RAMs before the sweep and verify
-//          hardware reset initialization clears every set and way to zero before
-//          system reset deasserts.
+// Purpose: Verify that reset writes and clears every set and way of the
+//          behavioral L1 I$/D$ tag and data RAMs.
 //
 // A component of the CORE-V-WALLY configurable RISC-V project.
 // https://github.com/openhwfoundation/cvw
@@ -517,47 +541,38 @@ and near `CacheEn`:
 module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
   input logic clk,
   input logic reset,
-  input logic CachePoisonPhase
+  input logic MemReset
 );
 
-  localparam logic [31:0] POISON_WORD = 32'hA5A5_CC33;
-  localparam int SRAMLEN = P.CACHE_SRAMLEN;
-  localparam logic [SRAMLEN-1:0] DATA_POISON = SRAMLEN'({((SRAMLEN+31)/32){POISON_WORD}});
-
-  logic resetD, ResetFallingEdge;
-  logic SeenMemReset, SeenPoison;
+  logic resetD, ResetFallingEdge, TrackSweep;
+  logic SeenMemReset;
 
   flop #(1) ResetDelayCheckReg(clk, reset, resetD);
   assign ResetFallingEdge = resetD & ~reset;
+  assign TrackSweep = SeenMemReset & reset;
 
   if (P.BUS_SUPPORTED & (P.ICACHE_SUPPORTED | P.DCACHE_SUPPORTED) & !P.USE_SRAM) begin : memresettrack
     always_ff @(posedge clk)
-      if (dut.MemReset)              SeenMemReset <= 1'b1;
+      if (MemReset)                  SeenMemReset <= 1'b1;
       else if (ResetFallingEdge)     SeenMemReset <= 1'b0;
-
-    always_ff @(posedge clk)
-      if (dut.MemReset | ResetFallingEdge) SeenPoison <= 1'b0;
-      else if (CachePoisonPhase)            SeenPoison <= 1'b1;
 
     always @(posedge clk)
       if (ResetFallingEdge)
-        assert (SeenMemReset & SeenPoison)
-          else $fatal(1, "cacheresetcheck: system reset deasserted without observing MemReset and the testbench poison phase");
+        assert (SeenMemReset)
+          else $fatal(1, "cacheresetcheck: system reset deasserted without observing MemReset");
   end
 
   if (P.BUS_SUPPORTED & P.ICACHE_SUPPORTED & !P.USE_SRAM) begin : icachecheck
     localparam int NUMSETS   = (P.ICACHE_WAYSIZEINBYTES * 8) / P.ICACHE_LINELENINBITS;
-    localparam int OFFSETLEN = $clog2(P.ICACHE_LINELENINBITS / 8);
-    localparam int SETLEN    = $clog2(NUMSETS);
-    localparam int TAGLEN    = P.PA_BITS - SETLEN - OFFSETLEN;
-    localparam logic [TAGLEN-1:0] TAG_POISON = TAGLEN'({((TAGLEN+31)/32){POISON_WORD}});
     localparam int NUMSRAM   = P.ICACHE_LINELENINBITS / P.CACHE_SRAMLEN;
 
     for (genvar w = 0; w < P.ICACHE_NUMWAYS; w++) begin : way
-      always @(negedge clk)
-        if (CachePoisonPhase)
-          for (int s = 0; s < NUMSETS; s++)
-            dut.core.ifu.bus.icache.icache.CacheWays[w].CacheTagMem.ram.RAM[s] <= TAG_POISON;
+      cacheresetwritecheck #(.NUMSETS(NUMSETS)) tagwrites (
+        .clk, .MemReset, .TrackSweep, .ResetFallingEdge,
+        .ce(dut.core.ifu.bus.icache.icache.CacheWays[w].CacheTagMem.ce),
+        .we(dut.core.ifu.bus.icache.icache.CacheWays[w].CacheTagMem.we),
+        .addr(dut.core.ifu.bus.icache.icache.CacheWays[w].CacheTagMem.addr),
+        .bwe(1'b1));
 
       always @(posedge clk) begin
         if (ResetFallingEdge) begin
@@ -572,10 +587,12 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
       end
 
       for (genvar wd = 0; wd < NUMSRAM; wd++) begin : sramword
-        always @(negedge clk)
-          if (CachePoisonPhase)
-            for (int s = 0; s < NUMSETS; s++)
-              dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.ram.RAM[s] <= DATA_POISON;
+        cacheresetwritecheck #(.NUMSETS(NUMSETS)) datawrites (
+          .clk, .MemReset, .TrackSweep, .ResetFallingEdge,
+          .ce(dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.ce),
+          .we(dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.we),
+          .addr(dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.addr),
+          .bwe(1'b1));
 
         always @(posedge clk) begin
           if (ResetFallingEdge) begin
@@ -591,17 +608,16 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
 
   if (P.BUS_SUPPORTED & P.DCACHE_SUPPORTED & !P.USE_SRAM) begin : dcachecheck
     localparam int NUMSETS   = (P.DCACHE_WAYSIZEINBYTES * 8) / P.DCACHE_LINELENINBITS;
-    localparam int OFFSETLEN = $clog2(P.DCACHE_LINELENINBITS / 8);
-    localparam int SETLEN    = $clog2(NUMSETS);
-    localparam int TAGLEN    = P.PA_BITS - SETLEN - OFFSETLEN;
-    localparam logic [TAGLEN-1:0] TAG_POISON = TAGLEN'({((TAGLEN+31)/32){POISON_WORD}});
     localparam int NUMSRAM   = P.DCACHE_LINELENINBITS / P.CACHE_SRAMLEN;
+    localparam int BYTELANES = (P.CACHE_SRAMLEN+7) / 8;
 
     for (genvar w = 0; w < P.DCACHE_NUMWAYS; w++) begin : way
-      always @(negedge clk)
-        if (CachePoisonPhase)
-          for (int s = 0; s < NUMSETS; s++)
-            dut.core.lsu.bus.dcache.dcache.CacheWays[w].CacheTagMem.ram.RAM[s] <= TAG_POISON;
+      cacheresetwritecheck #(.NUMSETS(NUMSETS)) tagwrites (
+        .clk, .MemReset, .TrackSweep, .ResetFallingEdge,
+        .ce(dut.core.lsu.bus.dcache.dcache.CacheWays[w].CacheTagMem.ce),
+        .we(dut.core.lsu.bus.dcache.dcache.CacheWays[w].CacheTagMem.we),
+        .addr(dut.core.lsu.bus.dcache.dcache.CacheWays[w].CacheTagMem.addr),
+        .bwe(1'b1));
 
       always @(posedge clk) begin
         if (ResetFallingEdge) begin
@@ -616,10 +632,12 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
       end
 
       for (genvar wd = 0; wd < NUMSRAM; wd++) begin : sramword
-        always @(negedge clk)
-          if (CachePoisonPhase)
-            for (int s = 0; s < NUMSETS; s++)
-              dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.ram.RAM[s] <= DATA_POISON;
+        cacheresetwritecheck #(.NUMSETS(NUMSETS), .LANES(BYTELANES)) datawrites (
+          .clk, .MemReset, .TrackSweep, .ResetFallingEdge,
+          .ce(dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.ce),
+          .we(dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.we),
+          .addr(dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.addr),
+          .bwe(dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.bwe));
 
         always @(posedge clk) begin
           if (ResetFallingEdge) begin
@@ -634,38 +652,36 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
   end
 
 endmodule
+
+module cacheresetwritecheck #(parameter int NUMSETS = 64, LANES = 1) (
+  input logic                       clk, MemReset, TrackSweep, ResetFallingEdge,
+  input logic                       ce, we,
+  input logic [$clog2(NUMSETS)-1:0]  addr,
+  input logic [LANES-1:0]           bwe
+);
+  logic [NUMSETS-1:0][LANES-1:0] Written;
+
+  always @(posedge clk) begin
+    if (ResetFallingEdge)
+      for (int s = 0; s < NUMSETS; s++)
+        assert (Written[s] === '1)
+          else $fatal(1, "%m: reset sweep missed writes to set %0d (written lane mask %b)",
+                      s, Written[s]);
+
+    if (MemReset)
+      Written <= '0;
+    else if (TrackSweep && ce && we)
+      Written[addr] <= Written[addr] | bwe;
+  end
+endmodule
 ```
-Checker poison writes and DUT writes occur on opposite clock edges. Do not rely on `InitCache` or the normal write enables being low while `MemReset` is high. Compile the ordinary `testbench` with the checker enabled: `lint-wally` does not elaborate it. If a simulator rejects the two procedural writers or reports `MULTIDRIVEN`, stop for approval before adding a waiver or changing the RAM models.
+Compile the ordinary `testbench` with the checker enabled: `lint-wally` does not elaborate it. If a simulator rejects the local initialization or reports a new warning, stop for approval before adding a waiver or changing the RAM write logic.
 
-**2. Own the poison phase in the `testbench/testbench.sv` FSM**:
-
-Arm poisoning on the transition from `STATE_RESET_TEST` to `STATE_RUN_TEST`
-for a normal held reset, or on the edge that ends the one-clock
-`STATE_SHORT_RESET` assertion in §6, Step 4. Do not extend `reset_ext` or
-delay the normal held-reset FSM transition to time the write.
-
-```systemverilog
-  logic CachePoisonArmed, CachePoisonPhase, MemResetD;
-
-  flop #(1) MemResetSampleReg(clk, dut.MemReset, MemResetD);
-  assign CachePoisonPhase = CachePoisonArmed & MemResetD & ~dut.MemReset;
-
-  always_ff @(posedge clk)
-    if (TestBenchReset) CachePoisonArmed <= 1'b0;
-    else if ((CurrState == STATE_RESET_TEST && NextState == STATE_RUN_TEST) ||
-             (CurrState == STATE_SHORT_RESET)) CachePoisonArmed <= 1'b1;
-    else if (CachePoisonPhase) CachePoisonArmed <= 1'b0;
-```
-
-`CachePoisonPhase` goes high after the edge that deasserts `dut.MemReset`.
-It spans exactly one falling edge; at the next rising edge the FSM clears
-the arm while the DUT writes the first sweep set. Instantiating the
-checker beside `riscvassertions_wally` passes only the resulting phase,
-not responsibility for generating it:
+**3. Instantiate the read-only checker in `testbench/testbench.sv`**, beside `riscvassertions_wally`. Do not add any poison signals or FSM logic.
 ```systemverilog
   riscvassertions       #(P) riscvassertions();     // check assertions for a legal architectural configuration
   riscvassertions_wally #(P) riscvassertions_wally();  // check assertions for a legal microarchitectural configuration
-  cacheresetcheck       #(P) cacheresetcheck(.clk, .reset, .CachePoisonPhase); // verify cache tag/data SRAMs clear to 0 on reset
+  cacheresetcheck       #(P) cacheresetcheck(.clk, .reset, .MemReset(dut.MemReset));
 ```
 
 ---
@@ -773,7 +789,7 @@ lint-wally --nightly
 
 ### Step 4: Targeted Simulation Verification (Cold Reset, Warm Reset, and Cache Ops)
 Run targeted Verilator simulations before launching full regression:
-1. **Multi-ELF I$ + D$ run on `rv64gc`** (exercises cold power-on reset **and** back-to-back warm resets between ELFs, with `cacheresetcheck` writing the repeated `32'hA5A5_CC33` pattern to all tag and data RAMs after each `MemReset` pulse, before the first sweep write, and verifying all sets and ways are `'0` after `reset` falls):
+1. **Multi-ELF I$ + D$ run on `rv64gc`** (exercises cold power-on reset from time-zero poison **and** back-to-back warm resets from existing cache contents; `cacheresetcheck` verifies every set, way, and byte lane was written and all contents are `'0` after each `reset` fall):
    ```bash
    wsim rv64gc $WALLY/addins/riscv-arch-test/work/cvw-rv64gc/elfs/rv64i/I --sim verilator
    ```
@@ -790,7 +806,7 @@ Run targeted Verilator simulations before launching full regression:
    an opt-in top-level parameter `CACHE_RESET_SHORT_PULSE`, default `0`.
    In this mode, after validating the first ELF and before selecting or
    loading the next one, insert `STATE_SHORT_RESET` to assert `reset_ext`
-   for exactly one clock and arm poisoning as specified in §5.5. Then
+   for exactly one clock. Then
    wait in a separate state for the resulting system reset to assert and
    deassert. Keep the existing held-reset and memory-load
    sequence unchanged. Give the wait a 128-cycle timeout that fails the
@@ -808,7 +824,7 @@ Run targeted Verilator simulations before launching full regression:
    entered the sweep.
 
    Require system reset to stay asserted until both sweeps finish and
-   require the existing SRAM checker to pass at reset release. Emit a
+   require both the SRAM write and contents checks to pass at reset release. Emit a
    distinct success message only after observing the stale-high inputs,
    verifying the manager rejected them, and checking reset release.
 
@@ -859,17 +875,19 @@ this case.
 
 ### Step 8: Final Git Hygiene Check
 Run `git status` and `git diff` to verify:
-- Only the intended files (`src/generic/resetmanager.sv`, `src/cache/cachefsm.sv`, `src/cache/cache.sv`, `src/cache/cacheway.sv`, `testbench/common/cacheresetcheck.sv`, `testbench/testbench.sv`, `config/derivlist.txt`, and `bin/regression-wally`) were touched. Coverage exclusions remain unchanged.
+- Only the intended files (`src/generic/resetmanager.sv`, `src/cache/cachefsm.sv`, `src/cache/cache.sv`, `src/cache/cacheway.sv`, `src/generic/mem/ram1p1rwe.sv`, `src/generic/mem/ram1p1rwbe.sv`, `testbench/common/cacheresetcheck.sv`, `testbench/testbench.sv`, `config/derivlist.txt`, and `bin/regression-wally`) were touched. Coverage exclusions remain unchanged.
 - Every modified/new module port connection obeys `.github/instructions/module-port-connections.instructions.md`.
 - All unrelated pre-existing modified/untracked files remain completely untouched.
 
 ## 7. Deferred TODOs for a Future Plan
 
-- [ ] **Prove the reset checker detects a missed write.** Run an isolated
-  fault-injection simulation that suppresses one known sweep write.
-  Require the checker to fail with the expected cache, array, way, and set
-  diagnostic. Rerun without injection and require success. A normal boot,
-  elaboration check, or mental walkthrough is not a substitute.
+- [ ] **Prove the reset checker detects a missed write even if the data is already zero.**
+  In an isolated held cold-reset run, suppress one D$ byte lane write
+  at set `1` only during the sweep, leaving its held-reset writes intact.
+  Require the write monitor to fail with the expected cache, way, SRAM
+  word, set, and lane mask even though that lane already holds zero.
+  Rerun without injection and require success. A normal boot, elaboration
+  check, or mental walkthrough is not a substitute.
 - [ ] **Review code-coverage exclusions and test selection.** Use actual
   Questa/VCS reports to review the I$ set-mux branches and `resetDelay_1`,
   the D$ `CacheEn.reset_1` row, and any other changed reachability. Verify
