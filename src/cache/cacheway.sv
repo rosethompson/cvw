@@ -45,17 +45,17 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   output logic                        DirtyWay,       // The selected way is dirty
   output logic [TAGLEN-1:0]           TagWay);        // This way's tag if valid
 
-  localparam                          TAGWIDTH = READ_ONLY_CACHE ? TAGLEN + 1 : TAGLEN + 2;
+  localparam                          TAGCOMBLEN = READ_ONLY_CACHE ? TAGLEN + 1 : TAGLEN + 2;
 
   logic [LINELEN-1:0]                 ReadDataLine;
   logic [TAGLEN-1:0]                  ReadTag;
-  logic [TAGWIDTH-1:0]                ReadTagEntry;
+  logic [TAGCOMBLEN-1:0]              ReadTagEntry;
   logic                               Dirty;
   logic                               SelectedDirty;
   logic                               SelectedWriteWordEn;
   logic                               DataWriteEn;
   logic                               TagWriteEn;
-  logic [TAGWIDTH-1:0]                TagWriteData;
+  logic [TAGCOMBLEN-1:0]              TagWriteData;
   logic [LINELEN/8-1:0]               FinalByteMask;
   logic                               SetValidEN, ClearValidEN;
   logic                               SetValidWay;
@@ -115,7 +115,7 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   // Tag Array
   /////////////////////////////////////////////////////////////////////////////////////////////
 
-  ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(TAGWIDTH),
+  ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(TAGCOMBLEN),
               .POISON_INIT(!P.USE_SRAM)) CacheTagMem(.clk, .ce(CacheEn),
     .addr(CacheSetTag), .dout(ReadTagEntry),
     .din(TagWriteData), .we(TagWriteEn));

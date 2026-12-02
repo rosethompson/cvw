@@ -72,7 +72,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   logic              CMOWriteback;
   logic              CMOZeroNoEviction;
   logic              StallConditions;
-  logic              ReReadStall, CleanUpdateHit, InvalidateTrigger;
+  logic              ReReadStall, CleanUpdateHit;
 
   typedef enum logic [3:0] {STATE_RESET,
                             STATE_RESET_WAIT,
@@ -92,11 +92,9 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
 
   statetype CurrState, NextState;
 
-  assign ReReadStall = (CurrState == STATE_RE_READ) & ((|CacheRW) | (|CMOpM));
+  assign ReReadStall = (CurrState == STATE_RE_READ) & ((|CacheRW) | (|CMOpM)); // when a clean hit store or amo is in the Writeback
+  // stage stall any memory access in the Memory stage.
   assign CleanUpdateHit = AnyUpdateHit & ~HitLineDirty & ~READ_ONLY_CACHE;
-  assign InvalidateTrigger = READ_ONLY_CACHE & InvalidateCache & ~InvalidateFlushStage &
-                             (CurrState != STATE_RESET) & (CurrState != STATE_RESET_WAIT) &
-                             (CurrState != STATE_INVALIDATE) & (CurrState != STATE_INVALIDATE_WAIT);
 
   assign AnyMiss = (CacheRW[0] | CacheRW[1]) & ~Hit & ~InvalidateCache; // exclusion-tag: cache AnyMiss
   assign AnyUpdateHit = (CacheRW[0]) & Hit;                            // exclusion-tag: icache storeAMO1
@@ -157,7 +155,9 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
       // exclusion-tag-end: icache case
       default:                                                                     NextState = STATE_RESET;
     endcase
-    if (InvalidateTrigger) NextState = STATE_INVALIDATE;
+    if (READ_ONLY_CACHE & InvalidateCache & ~InvalidateFlushStage &
+                             (CurrState != STATE_RESET) & (CurrState != STATE_RESET_WAIT) &
+                             (CurrState != STATE_INVALIDATE) & (CurrState != STATE_INVALIDATE_WAIT)) NextState = STATE_INVALIDATE;
     else if (FlushStage & (CurrState != STATE_RESET) & (CurrState != STATE_INVALIDATE) &
              (CurrState != STATE_INVALIDATE_WAIT)) NextState = STATE_ACCESS;
   end
