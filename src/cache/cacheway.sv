@@ -91,6 +91,8 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   if (READ_ONLY_CACHE) begin : tagwrite
     assign TagWriteEn = SetValidEN | InitCache | InvalidateTag;
     assign TagWriteData = (InitCache | InvalidateTag) ? '0 : {1'b1, PAdr[PA_BITS-1:OFFSETLEN+INDEXLEN]};
+    // *** RT: potential optimization: move the Data and Tag muxes out of way and into cache.sv. This allows them
+    // to shared between the ways.  The cost is increased fanout.
   end else begin : tagwrite
     logic              SetDirtyTagEN, ClearDirtyEN;
     logic              TagWriteValid, TagWriteDirty;
