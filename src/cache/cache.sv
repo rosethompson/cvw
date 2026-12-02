@@ -71,6 +71,8 @@ module cache import cvw::*; #(parameter cvw_t P,
   logic                          LineDirty, HitLineDirty;
   logic [TAGLEN-1:0]             TagWay [NUMWAYS-1:0];
   logic [TAGLEN-1:0]             Tag;
+  logic [TAGLEN-1:0]             FlushBusTag;
+  logic [PA_BITS-1:0]            FlushBusAdr;
   logic [SETLEN-1:0]             FlushAdr;
   logic                          FlushAdrCntEn, FlushCntRst;
   logic                          FlushAdrFlag, FlushWayFlag;
@@ -82,6 +84,7 @@ module cache import cvw::*; #(parameter cvw_t P,
   logic                          SelFetchBuffer;
   logic                          CacheEn;
   logic                          InitCache;
+  logic                          InvalidateTag, CaptureFlushTag, SelFlushWritebackTag;
   logic                          SelVictim;
   logic [LINELEN/8-1:0]          LineByteMask;
   logic [$clog2(LINELEN/8) - $clog2(MUXINTERVAL/8) - 1:0] WordOffsetAddr;
@@ -98,7 +101,7 @@ module cache import cvw::*; #(parameter cvw_t P,
   assign AdrSelMuxSelData = {FlushCache | InitCache, ((SelAdrData | SelHPTW) & ~((READ_ONLY_CACHE == 1) & FlushStage))};
   mux3 #(SETLEN) AdrSelMuxData(NextSet[SETTOP-1:OFFSETLEN], PAdr[SETTOP-1:OFFSETLEN], FlushAdr,
     AdrSelMuxSelData, CacheSetData);
-  assign AdrSelMuxSelTag = {FlushCache | InitCache, ((SelAdrTag | SelHPTW) & ~((READ_ONLY_CACHE == 1) & FlushStage))};
+  assign AdrSelMuxSelTag = {FlushCache | InitCache | InvalidateTag, ((SelAdrTag | SelHPTW) & ~((READ_ONLY_CACHE == 1) & FlushStage))};
   mux3 #(SETLEN) AdrSelMuxTag(NextSet[SETTOP-1:OFFSETLEN], PAdr[SETTOP-1:OFFSETLEN], FlushAdr,
     AdrSelMuxSelTag, CacheSetTag);
 
@@ -108,9 +111,9 @@ module cache import cvw::*; #(parameter cvw_t P,
 
   // Array of cache ways, along with victim, hit, dirty, and read merging logic
   cacheway #(P, PA_BITS, NUMSETS, LINELEN, TAGLEN, OFFSETLEN, SETLEN, READ_ONLY_CACHE) CacheWays[NUMWAYS-1:0](
-    .clk, .reset, .CacheEn, .InitCache, .CacheSetData, .CacheSetTag, .PAdr, .LineWriteData, .LineByteMask, .SelVictim,
+    .clk, .CacheEn, .InitCache, .InvalidateTag, .CacheSetData, .CacheSetTag, .PAdr, .LineWriteData, .LineByteMask, .SelVictim,
     .SetValid, .ClearValid, .SetDirty, .ClearDirty, .VictimWay,
-    .FlushWay, .FlushCache, .ReadDataLineWay, .HitWay, .ValidWay, .DirtyWay, .HitDirtyWay, .TagWay, .FlushStage, .InvalidateCache, .InvalidateFlushStage);
+    .FlushWay, .FlushCache, .ReadDataLineWay, .HitWay, .ValidWay, .DirtyWay, .HitDirtyWay, .TagWay, .FlushStage);
 
   // Select victim way for associative caches
   if (NUMWAYS > 1) begin : vict
@@ -146,9 +149,18 @@ module cache import cvw::*; #(parameter cvw_t P,
     .PAdr(WordOffsetAddr), .ReadDataLine, .ReadDataWord);
 
   // Bus address for fetch, writeback, or flush writeback
+  if (!READ_ONLY_CACHE) begin : flushtag
+    logic [TAGLEN-1:0] FlushWritebackTag;
+
+    flopen #(TAGLEN) FlushWritebackTagReg(.clk, .en(CaptureFlushTag), .d(Tag), .q(FlushWritebackTag));
+    assign FlushBusTag = SelFlushWritebackTag ? FlushWritebackTag : Tag;
+  end else begin : flushtag
+    assign FlushBusTag = Tag;
+  end
+  assign FlushBusAdr = {FlushBusTag, FlushAdr, {OFFSETLEN{1'b0}}};
   mux3 #(PA_BITS) CacheBusAdrMux(.d0({PAdr[PA_BITS-1:OFFSETLEN], {OFFSETLEN{1'b0}}}),
     .d1({Tag, PAdr[SETTOP-1:OFFSETLEN], {OFFSETLEN{1'b0}}}),
-    .d2({Tag, FlushAdr, {OFFSETLEN{1'b0}}}),
+    .d2(FlushBusAdr),
     .s({FlushCache, SelWriteback}), .y(CacheBusAdr));
 
   /////////////////////////////////////////////////////////////////////////////////////////////
@@ -219,5 +231,6 @@ module cache import cvw::*; #(parameter cvw_t P,
     .ClearDirty, .SetDirty, .SetValid, .ClearValid, .SelWriteback,
     .FlushAdrCntEn, .FlushWayCntEn, .FlushCntRst,
     .FlushAdrFlag, .FlushWayFlag, .FlushCache, .SelFetchBuffer,
-    .InvalidateCache, .CMOpM, .CacheEn, .InitCache, .LRUWriteEn);
+    .InvalidateCache, .CMOpM, .CacheEn, .InitCache, .LRUWriteEn,
+    .InvalidateTag, .CaptureFlushTag, .SelFlushWritebackTag);
 endmodule

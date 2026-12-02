@@ -65,6 +65,38 @@ module ram1p1rwbe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 4
     ///////////////////////////////////////////////////////////////////////////////
     // READ first SRAM model
     ///////////////////////////////////////////////////////////////////////////////
+  end else if ((USE_SRAM == 1) & (WIDTH == 45) & (DEPTH == 64)) begin
+    logic ceb, web;
+    logic [WIDTH-1:0] BitWriteMaskB;
+    assign ceb = ~ce;
+    assign web = ~we;
+    for (genvar index = 0; index < WIDTH; index++)
+      assign BitWriteMaskB[index] = ~bwe[index/8];
+    ram1p1rwbe_64x45 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB(BitWriteMaskB), .Q(dout));
+  end else if ((USE_SRAM == 1) & (WIDTH == 46) & (DEPTH == 64)) begin
+    logic ceb, web;
+    logic [WIDTH-1:0] BitWriteMaskB;
+    assign ceb = ~ce;
+    assign web = ~we;
+    for (genvar index = 0; index < WIDTH; index++)
+      assign BitWriteMaskB[index] = ~bwe[index/8];
+    ram1p1rwbe_64x46 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB(BitWriteMaskB), .Q(dout));
+  end else if ((USE_SRAM == 1) & (WIDTH == 23) & (DEPTH == 64)) begin
+    logic ceb, web;
+    logic [WIDTH-1:0] BitWriteMaskB;
+    assign ceb = ~ce;
+    assign web = ~we;
+    for (genvar index = 0; index < WIDTH; index++)
+      assign BitWriteMaskB[index] = ~bwe[index/8];
+    ram1p1rwbe_64x23 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB(BitWriteMaskB), .Q(dout));
+  end else if ((USE_SRAM == 1) & (WIDTH == 24) & (DEPTH == 64)) begin
+    logic ceb, web;
+    logic [WIDTH-1:0] BitWriteMaskB;
+    assign ceb = ~ce;
+    assign web = ~we;
+    for (genvar index = 0; index < WIDTH; index++)
+      assign BitWriteMaskB[index] = ~bwe[index/8];
+    ram1p1rwbe_64x24 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB(BitWriteMaskB), .Q(dout));
   end else begin : ram
     bit [WIDTH-1:0] RAM[DEPTH-1:0];
 

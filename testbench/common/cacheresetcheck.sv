@@ -70,9 +70,6 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
 
       always @(posedge clk) begin
         if (ResetFallingEdge) begin
-          assert (dut.core.ifu.bus.icache.icache.CacheWays[w].ValidBits == '0)
-            else $fatal(1, "cacheresetcheck: I$ way %0d ValidBits not zero after reset (%h)",
-                        w, dut.core.ifu.bus.icache.icache.CacheWays[w].ValidBits);
           for (int s = 0; s < NUMSETS; s++)
             assert (dut.core.ifu.bus.icache.icache.CacheWays[w].CacheTagMem.ram.RAM[s] == '0)
               else $fatal(1, "cacheresetcheck: I$ way %0d set %0d tag RAM not zero after reset (%h)",
@@ -115,9 +112,6 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
 
       always @(posedge clk) begin
         if (ResetFallingEdge) begin
-          assert (dut.core.lsu.bus.dcache.dcache.CacheWays[w].ValidBits == '0)
-            else $fatal(1, "cacheresetcheck: D$ way %0d ValidBits not zero after reset (%h)",
-                        w, dut.core.lsu.bus.dcache.dcache.CacheWays[w].ValidBits);
           for (int s = 0; s < NUMSETS; s++)
             assert (dut.core.lsu.bus.dcache.dcache.CacheWays[w].CacheTagMem.ram.RAM[s] == '0)
               else $fatal(1, "cacheresetcheck: D$ way %0d set %0d tag RAM not zero after reset (%h)",

@@ -20,11 +20,10 @@ module cacheway import cvw::*; #(parameter cvw_t P,
                                  parameter PA_BITS, NUMSETS = 512, LINELEN = 256, TAGLEN = 26,
                                            OFFSETLEN = 5, INDEXLEN = 9, READ_ONLY_CACHE = 0) (
   input  logic                        clk,
-  input  logic                        reset,
   input  logic                        FlushStage,     // Pipeline flush of second stage (prevent writes and bus operations)
-  input  logic                        InvalidateFlushStage, // Flush of the stage issuing InvalidateCache (suppresses the invalidate)
   input  logic                        CacheEn,        // Enable the cache memory arrays.  Disable hold read data constant
   input  logic                        InitCache,      // Initialize tag and data SRAM arrays to zero on reset
+  input  logic                        InvalidateTag,  // Clear a set of tag entries during invalidation
   input  logic [$clog2(NUMSETS)-1:0]  CacheSetData,   // Data array set, the output of the address select mux: NextSet, PAdr, or FlushAdr
   input  logic [$clog2(NUMSETS)-1:0]  CacheSetTag,    // Tag array set, the output of the address select mux: NextSet, PAdr, or FlushAdr
   input  logic [PA_BITS-1:0]          PAdr,           // Physical address
@@ -37,7 +36,6 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   input  logic                        FlushCache,     // [0] Use SelAdr, [1] SRAM reads/writes from FlushAdr
   input  logic                        VictimWay,      // LRU selected this way as victim to evict
   input  logic                        FlushWay,       // This way is selected for flush and possible writeback if dirty
-  input  logic                        InvalidateCache, // Clear all valid bits
   input  logic [LINELEN/8-1:0]        LineByteMask,   // Final byte enables to cache (D$ only)
 
   output logic [LINELEN-1:0]          ReadDataLineWay, // This way's read data if valid
@@ -47,16 +45,17 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   output logic                        DirtyWay,       // The selected way is dirty
   output logic [TAGLEN-1:0]           TagWay);        // This way's tag if valid
 
-  logic [NUMSETS-1:0]                 ValidBits;
-  logic [NUMSETS-1:0]                 DirtyBits;
+  localparam                          TAGWIDTH = READ_ONLY_CACHE ? TAGLEN + 1 : TAGLEN + 2;
+
   logic [LINELEN-1:0]                 ReadDataLine;
   logic [TAGLEN-1:0]                  ReadTag;
+  logic [TAGWIDTH-1:0]                ReadTagEntry;
   logic                               Dirty;
   logic                               SelectedDirty;
   logic                               SelectedWriteWordEn;
   logic                               DataWriteEn;
   logic                               TagWriteEn;
-  logic [TAGLEN-1:0]                  TagWriteData;
+  logic [TAGWIDTH-1:0]                TagWriteData;
   logic [LINELEN/8-1:0]               FinalByteMask;
   logic                               SetValidEN, ClearValidEN;
   logic                               SetValidWay;
@@ -64,7 +63,6 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   logic                               SetDirtyWay;
   logic                               ClearDirtyWay;
   logic                               SelectedWay;
-  logic                               InvalidateCacheDelay;
 
   if (!READ_ONLY_CACHE) begin : flushlogic
     mux2 #(1) seltagmux(VictimWay, FlushWay, FlushCache, SelectedDirty);
@@ -88,9 +86,27 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   assign SelectedWriteWordEn = (SetValidWay | SetDirtyWay) & ~FlushStage;  // exclusion-tag: icache SelectedWriteWordEn
   assign DataWriteEn = SelectedWriteWordEn | InitCache;
   assign SetValidEN = SetValidWay & ~FlushStage;                           // exclusion-tag: cache SetValidEN
-  assign TagWriteEn = SetValidEN | InitCache;
-  assign TagWriteData = InitCache ? '0 : PAdr[PA_BITS-1:OFFSETLEN+INDEXLEN];
   assign ClearValidEN = ClearValidWay & ~FlushStage;                       // exclusion-tag: cache ClearValidEN
+
+  if (READ_ONLY_CACHE) begin : tagwrite
+    assign TagWriteEn = SetValidEN | InitCache | InvalidateTag;
+    assign TagWriteData = (InitCache | InvalidateTag) ? '0 : {1'b1, PAdr[PA_BITS-1:OFFSETLEN+INDEXLEN]};
+  end else begin : tagwrite
+    logic              SetDirtyTagEN, ClearDirtyEN;
+    logic              TagWriteValid, TagWriteDirty;
+    logic [TAGLEN-1:0] TagWriteTag;
+
+    assign SetDirtyTagEN = SetDirtyWay & ~Dirty & ~FlushStage;
+    assign ClearDirtyEN = ClearDirtyWay & ~FlushStage;
+    assign TagWriteEn = SetValidEN | ClearValidEN | SetDirtyTagEN | ClearDirtyEN | InitCache;
+
+    assign TagWriteValid = ~(InitCache | ClearValidEN);
+    assign TagWriteDirty = SetDirtyWay & ~(InitCache | ClearValidEN | ClearDirtyWay);
+    assign TagWriteTag = (InitCache | ClearValidEN) ? '0 :
+                         FlushCache                 ? ReadTag :
+                                                      PAdr[PA_BITS-1:OFFSETLEN+INDEXLEN];
+    assign TagWriteData = {TagWriteDirty, TagWriteValid, TagWriteTag};
+  end
 
   // If writing the whole line set all write enables to 1, else only set the correct word.
   assign FinalByteMask = (SetValidWay | InitCache) ? '1 : LineByteMask;
@@ -99,18 +115,24 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   // Tag Array
   /////////////////////////////////////////////////////////////////////////////////////////////
 
-  ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(TAGLEN),
+  ram1p1rwe #(.USE_SRAM(P.USE_SRAM), .DEPTH(NUMSETS), .WIDTH(TAGWIDTH),
               .POISON_INIT(!P.USE_SRAM)) CacheTagMem(.clk, .ce(CacheEn),
-    .addr(CacheSetTag), .dout(ReadTag),
+    .addr(CacheSetTag), .dout(ReadTagEntry),
     .din(TagWriteData), .we(TagWriteEn));
+
+  assign ReadTag = ReadTagEntry[TAGLEN-1:0];
+  assign ValidWay = ReadTagEntry[TAGLEN];
+  if (!READ_ONLY_CACHE) begin : dirtybit
+    assign Dirty = ReadTagEntry[TAGLEN+1];
+  end else begin : dirtybit
+    assign Dirty = 1'b0;
+  end
 
   // AND portion of distributed tag multiplexer
   assign TagWay = SelectedWay ? ReadTag : 0; // AND part of AOMux
   assign HitDirtyWay = Dirty & ValidWay;
   assign DirtyWay = SelectedDirty & HitDirtyWay;                               // exclusion-tag: icache DirtyWay
-  assign HitWay = ValidWay & (ReadTag == PAdr[PA_BITS-1:OFFSETLEN+INDEXLEN]) & ~InvalidateCacheDelay; // exclusion-tag: dcache HitWay
-
-  flopenrc #(1) InvalidateCacheReg(clk, 1'b0, InvalidateFlushStage, 1'b1, InvalidateCache, InvalidateCacheDelay);
+  assign HitWay = ValidWay & (ReadTag == PAdr[PA_BITS-1:OFFSETLEN+INDEXLEN]);
 
   /////////////////////////////////////////////////////////////////////////////////////////////
   // Data Array
@@ -140,37 +162,4 @@ module cacheway import cvw::*; #(parameter cvw_t P,
   // AND portion of distributed read multiplexers
   assign ReadDataLineWay = SelectedWay ? ReadDataLine : '0;  // AND part of AO mux.
 
-  /////////////////////////////////////////////////////////////////////////////////////////////
-  // Valid Bits
-  /////////////////////////////////////////////////////////////////////////////////////////////
-
-  always_ff @(posedge clk) begin // Valid bit array,
-    if (reset) ValidBits <= '0;
-    if (CacheEn) begin
-      ValidWay <= ValidBits[CacheSetTag];
-      if (InvalidateCache & ~InvalidateFlushStage) ValidBits <= '0; // exclusion-tag: dcache invalidateway
-      else if (SetValidEN) ValidBits[CacheSetData] <= SetValidWay;
-      else if (ClearValidEN) ValidBits[CacheSetData] <= '0; // exclusion-tag: icache ClearValidBits
-    end
-  end
-
-  /////////////////////////////////////////////////////////////////////////////////////////////
-  // Dirty Bits
-  /////////////////////////////////////////////////////////////////////////////////////////////
-
-  // Dirty bits
-  if (!READ_ONLY_CACHE) begin : dirtyarray
-    always_ff @(posedge clk) begin
-      // reset is optional.  Consider merging with TAG array in the future.
-      //if (reset) DirtyBits <= {NUMSETS{1'b0}};
-      if (CacheEn) begin
-        Dirty <= DirtyBits[CacheSetTag];
-        if ((SetDirtyWay | ClearDirtyWay) & ~FlushStage) begin
-          DirtyBits[CacheSetData] <= SetDirtyWay; // exclusion-tag: cache UpdateDirty
-          if (CacheSetData == CacheSetTag) Dirty <= SetDirtyWay;
-          else Dirty <= DirtyBits[CacheSetTag];
-        end
-      end
-    end
-  end else assign Dirty = 1'b0;
 endmodule

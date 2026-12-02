@@ -84,16 +84,15 @@ coverage exclude -scope /core/fpu/fpu/fdivsqrt/fdivsqrtiter/iterations[1]/stage/
 # Cache Exclusions
 ##################
 
-### Exclude D$ states and logic for the I$ instance
-# This is cleaner than trying to set an I$-specific pragma in cachefsm.sv (which would exclude it for the D$ instance too)
-# Also exclude the write line to ready transition for the I$ since we can't get a flush during this operation.
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fstate CurrState STATE_FLUSH STATE_FLUSH_WRITEBACK STATE_FLUSH_WRITEBACK STATE_WRITEBACK
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -ftrans CurrState STATE_WRITE_LINE->STATE_ACCESS STATE_FETCH->STATE_ACCESS
+### Exclude D$ logic for the I$ instance
 # I$ does not flush
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache FlushCache"] 2
 # the I$ never flushes, so the LRU address mux never selects FlushAdr (branch 1, s[1])
 coverage exclude -scope /core/ifu/bus/icache/icache/AdrSelMuxLRU -linerange [GetLineNum ${SRC}/generic/mux.sv "exclusion-tag: mux3"] -item b 1
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -linerange [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache FLUSHStatement"] -item bs 1
+# The STATE_ACCESS case arm also starts on this line (branch 1); only the taken flush branch is unreachable.
+set icFlushLine [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache FLUSHStatement"]
+coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -linerange $icFlushLine -item b 2
+coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -linerange $icFlushLine -item s 1
 # exclude the unreachable logic
 set start [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag-start: icache case"]
 set end [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag-end: icache case"]
@@ -104,7 +103,6 @@ coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLin
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache storeAMO1"] 2-4
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache AnyUpdateHit"] 2
 # output signal logic
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache StallStates"] 8 12 14
 # Dirty, flush and writeback controls.  The read-only I$ never writes (CacheRW[0] = 0), has no CMOs, never has a
 # dirty line and never enters STATE_WRITEBACK, STATE_FLUSH or STATE_FLUSH_WRITEBACK.  The rows listed are the ones
 # that need one of those; the other rows of each expression are hit.
@@ -114,10 +112,10 @@ coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLin
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "assign SelWriteback ="] 2-8 10
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "assign FlushWayCntEn ="] 2 3 4 6 7 8
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache CacheBusW"] 1-4 6 8 9 10 12
-# SelAdrData/SelAdrTag: CacheRW[0] and STATE_WRITEBACK rows as above, and resetDelay_1 (needs every other term 0 in
-# the cycle after reset): the I$ is then always missing on the cold-cache fetch of the reset vector, so AnyMiss masks it.
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache SelAdrCauses"] 4 10 14
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache SelAdrTag"] 8 12
+# CacheRWF[0]_1 and STATE_WRITEBACK_1 remain unreachable. The re-read and invalidate-wait
+# terms do not mask either row in its target state. resetDelay_1 is reachable.
+coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache SelAdrCauses"] 4 12
+coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache SelAdrTag"] 12
 # CacheBusRW[1] (bimodal): LineDirty_1 and STATE_WRITEBACK_1.  Excluding one row of a bimodal pair leaves the
 # other row independent, so LineDirty_0 and STATE_WRITEBACK_0 still count.
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache CacheBusRCauses"] 2 12
@@ -127,9 +125,7 @@ coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLin
 # because the D$ is stalled out of reset; the I$ Stall is 0 at reset.)
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: dcache CacheEn"] 8
 
-# cache.sv AdrSelMuxData and AdrSelMuxTag and CacheBusAdrMux, excluding unhit Flush branch
-coverage exclude -scope /core/ifu/bus/icache/icache/AdrSelMuxData -linerange [GetLineNum ${SRC}/generic/mux.sv "exclusion-tag: mux3"] -item b 1
-coverage exclude -scope /core/ifu/bus/icache/icache/AdrSelMuxTag -linerange [GetLineNum ${SRC}/generic/mux.sv "exclusion-tag: mux3"] -item b 1
+# The I$ selects FlushAdr for SRAM reset and tag invalidation, but not for bus writeback.
 coverage exclude -scope /core/ifu/bus/icache/icache/CacheBusAdrMux -linerange [GetLineNum ${SRC}/generic/mux.sv "exclusion-tag: mux3"] -item b 1 3
 # CacheWay Dirty logic. -scope does not accept wildcards.
 set numcacheways 4
@@ -142,7 +138,6 @@ for {set i 0} {$i < $numcacheways} {incr i} {
     # and the I$ never clears valid bits (no CMOs): ClearValidWay_1 and both FlushStage rows need ClearValidWay = 1
     coverage exclude -scope /core/ifu/bus/icache/icache/CacheWays[$i] -fecexprrow [GetLineNum ${SRC}/cache/cacheway.sv "exclusion-tag: cache ClearValidEN"] 2-4
     # No CMO to clear valid bits of I$
-    coverage exclude -scope /core/ifu/bus/icache/icache/CacheWays[$i] -linerange [GetLineNum ${SRC}/cache/cacheway.sv "// exclusion-tag: icache ClearValidBits"]
     coverage exclude -scope /core/ifu/bus/icache/icache/CacheWays[$i] -fecexprrow [GetLineNum ${SRC}/cache/cacheway.sv "// exclusion-tag: icache ClearValidWay"] 2-4
     # No dirty ways in read-only I$
     # (HitDirtyWay_0, row 3, is hit)
@@ -202,10 +197,9 @@ coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/AHBBuscachefsm -f
 # I$ AHBBuscachefsm HTRANS (CacheAccess & |BeatCount) CacheAccess_0: dead -- BeatCount is reset outside cache states.
 coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/AHBBuscachefsm -feccondrow [GetLineNum ${SRC}/ebu/buscachefsm.sv "CacheAccess & \\|BeatCount\\) ?"] 1
 
-# I$ AHBBuscachefsm HBURST (|CacheBusRW & ~Flush) | (CacheAccess & |BeatCount): the second-term rows
-# CacheAccess_0 (5), CacheAccess_1 (6), |BeatCount_1 (8) are unreachable -- they need a flush landing mid
-# CACHE_FETCH burst, but in this in-order pipe the I$ never takes a mid-burst flush (the pipe is stalled).
-coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/AHBBuscachefsm -feccondrow [GetLineNum ${SRC}/ebu/buscachefsm.sv "assign HBURST"] 5 6 8
+# I$ AHBBuscachefsm HBURST: an abandoned fill can leave the AHB burst draining without a cache request,
+# but a nonzero BeatCount still requires CacheAccess. Exclude only CacheAccess_0 (row 5).
+coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/AHBBuscachefsm -feccondrow [GetLineNum ${SRC}/ebu/buscachefsm.sv "assign HBURST"] 5
 
 # I$ AHBBuscachefsm CaptureEn ((~Flush & DATA_PHASE) & BusRW[1]) Flush_1: unreachable -- CVW (in-order) never
 # flushes an in-flight uncached fetch bus transaction.  BusRW[1]_0 (row 5) is an uncached write in DATA_PHASE,
@@ -218,12 +212,6 @@ coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/AHBBuscachefsm -f
 coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/AHBBuscachefsm -feccondrow [GetLineNum ${SRC}/ebu/buscachefsm.sv "exclusion-tag: buscachefsm HREADY0"] 1
 
 ## D$ Exclusions.
-# InvalidateCache is I$ only:
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -linerange [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: dcache InvalidateCheck"] -item b 2
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -linerange [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: dcache InvalidateCheck"] -item s 1
-# (CacheEn row 10 is InvalidateCache_1; the D$ InvalidateCache is tied 1'b0 in lsu.sv)
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: dcache CacheEn"] 10
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: cache AnyMiss"] 4
 
 # D$ cachefsm L123 (|CMOpM & ~CMOWriteback) condition, CMOWriteback_1 (feccondrow 4): priority-masked.
 # The higher-priority L122 else-if ((AnyMiss | CMOWriteback) & ~READ_ONLY_CACHE) fires first whenever
@@ -231,41 +219,10 @@ coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -fecexprrow [GetLin
 # CMOWriteback_1 is unreachable.
 coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -feccondrow [GetLineNum ${SRC}/cache/cachefsm.sv "any CMO without dirty writeback"] 4
 
-# D$ cachefsm L193 LoadMiss = (Hit ~| InvalidateCache) & CacheRWM[1], InvalidateCache_1 (FEC row 4):
-# D$ InvalidateCache is tied 1'b0 in lsu.sv, so InvalidateCache can never be 1.  (The "cache AnyMiss"
-# exclusion above resolves via GetLineNum to L95/AnyMiss; this anchor catches the L193 LoadMiss copy.)
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "assign LoadMiss"] 4
-
 # D$ cachefsm L195 CacheBusRW[0] CacheCMOpM[1]/[2] terms (FEC rows 13-16): the writeback-CMO term
 # (STATE_WRITEBACK & (CMOpM[1]|CMOpM[2]) & ~CacheBusAck) is logically subsumed by the earlier OR term
 # (STATE_WRITEBACK & ~CacheBusAck), so CacheCMOpM[1]/[2] never independently drive CacheBusRW[0].
 coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "icache CacheBusW"] 13 14 15 16
-
-# D$ InvalidateCache is tied to 1'b0 in lsu.sv (the data cache has no invalidate-all), so the
-# InvalidateCache & ~InvalidateFlushStage invalidate paths can never be exercised in the D$: the rows that need
-# InvalidateCache = 1 (InvalidateCache_1 and both InvalidateFlushStage rows) cannot be hit.
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -feccondrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: dcache InvalidateCheck"] 2-4
-coverage exclude -scope /core/lsu/bus/dcache/dcache/vict/cacheLRU -feccondrow [GetLineNum ${SRC}/cache/cacheLRU.sv "InvalidateCache & ~InvalidateFlushStage"] 4-6
-set numcacheways 4
-for {set i 0} {$i < $numcacheways} {incr i} {
-    # D$ InvalidateCache tied 1'b0 (lsu.sv): the invalidate branch and its statement can never run, and the
-    # condition rows that need InvalidateCache = 1 (InvalidateCache_1 and both InvalidateFlushStage rows) cannot be hit.
-    set line [GetLineNum ${SRC}/cache/cacheway.sv "exclusion-tag: dcache invalidateway"]
-    coverage exclude -scope /core/lsu/bus/dcache/dcache/CacheWays[$i] -linerange $line -item bs 1
-    coverage exclude -scope /core/lsu/bus/dcache/dcache/CacheWays[$i] -feccondrow $line 2-4
-    # InvalidateCacheDelay is always 0 for D$ because it is flushed, not invalidated
-    coverage exclude -scope /core/lsu/bus/dcache/dcache/CacheWays[$i] -fecexprrow [GetLineNum ${SRC}/cache/cacheway.sv "exclusion-tag: dcache HitWay"] 2
-# Not right; other ways can get flushed and dirtied simultaneously    coverage exclude -scope /core/lsu/bus/dcache/dcache/CacheWays[$i] -linerange [GetLineNum ${SRC}/cache/cacheway.sv "exclusion-tag: cache UpdateDirty"] -item c 1 -feccondrow 6
-}
-# D$ writeback, flush, write_line, or flush_writeback states can't be cancelled by a flush
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -ftrans CurrState STATE_WRITEBACK->STATE_ACCESS STATE_FLUSH->STATE_ACCESS STATE_WRITE_LINE->STATE_ACCESS STATE_FLUSH_WRITEBACK->STATE_ACCESS
-# D$ FETCH->ACCESS: the case statement leaves STATE_FETCH only for STATE_WRITE_LINE; the transition Questa
-# infers comes from the synchronous reset term (reset | FlushStage).  FlushStage (LSUFlushW) cannot fire
-# mid-fetch: a trap's FlushW waits for the committed access (interrupts are masked while the cache is
-# committed), an access that faults on its own is squashed by SelfFaultM before it reaches the cache, and
-# HPTWFlushW is only asserted before the walker has a bus transaction (hptw.sv).  The transition is seen only
-# when the testbench resets between back-to-back ELFs in one session.
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -ftrans CurrState STATE_FETCH->STATE_ACCESS
 
 ####################
 # Unused / illegal peripheral accesses
@@ -547,9 +504,8 @@ set line [GetLineNum ${SRC}/ebu/buscachefsm.sv "FinalBeatCount & ~\|CacheBusRW\\
 coverage exclude -scope /core/lsu/bus/dcache/ahbcacheinterface/AHBBuscachefsm -feccondrow $line 1 3 5
 
 # D$ AHBBuscachefsm BeatCountReg/BeatCountDelayedReg reset (~HRESETn | BeatCntReset) HRESETn_0: a reset
-# coincident with an in-flight beat never happens for the D$ (no D$ bus transaction is active at power-on reset).
+# coincident with an in-flight beat never happens for the D$. Questa reports the identical reset inputs as one expression.
 coverage exclude -scope /core/lsu/bus/dcache/ahbcacheinterface/AHBBuscachefsm -fecexprrow [GetLineNum ${SRC}/ebu/buscachefsm.sv "BeatCountReg\\("] 1
-coverage exclude -scope /core/lsu/bus/dcache/ahbcacheinterface/AHBBuscachefsm -fecexprrow [GetLineNum ${SRC}/ebu/buscachefsm.sv "BeatCountDelayedReg\\("] 1
 
 # D$ AHBBuscachefsm BeatCntEn (NextState==ADR_PHASE)_0: a pending cached request with HREADY forces
 # NextState to a cache state (priority-masked).

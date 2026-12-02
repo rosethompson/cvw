@@ -6,6 +6,10 @@ ELFS     := $(SOURCES:.S=.elf)
 
 all: $(addsuffix .objdump, $(ELFS)) $(addsuffix .memfile, $(ELFS))
 
+.INTERMEDIATE: cacheReread.s cacheRereadCmo.s
+cacheReread.s: ../coverage64gc/cacheReread.inc
+cacheRereadCmo.s: ../coverage64gc/cacheRereadCmo.inc
+
 %.elf.objdump: %.elf
 	riscv64-unknown-elf-objdump -S -D $< > $@
 

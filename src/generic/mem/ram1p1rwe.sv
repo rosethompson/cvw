@@ -53,6 +53,26 @@ module ram1p1rwe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 44
     //////////////////////////////////////////////////////////////////////////////
     // READ first SRAM model
     //////////////////////////////////////////////////////////////////////////////
+  end else if ((USE_SRAM == 1) & (WIDTH == 45) & (DEPTH == 64)) begin
+    logic ceb, web;
+    assign ceb = ~ce;
+    assign web = ~we;
+    ram1p1rwbe_64x45 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB('0), .Q(dout));
+  end else if ((USE_SRAM == 1) & (WIDTH == 46) & (DEPTH == 64)) begin
+    logic ceb, web;
+    assign ceb = ~ce;
+    assign web = ~we;
+    ram1p1rwbe_64x46 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB('0), .Q(dout));
+  end else if ((USE_SRAM == 1) & (WIDTH == 23) & (DEPTH == 64)) begin
+    logic ceb, web;
+    assign ceb = ~ce;
+    assign web = ~we;
+    ram1p1rwbe_64x23 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB('0), .Q(dout));
+  end else if ((USE_SRAM == 1) & (WIDTH == 24) & (DEPTH == 64)) begin
+    logic ceb, web;
+    assign ceb = ~ce;
+    assign web = ~we;
+    ram1p1rwbe_64x24 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB('0), .Q(dout));
   end else begin : ram
     // Vivado is not implementing this as block ram for some reason.
     // The version with byte write enables correctly infers block ram.

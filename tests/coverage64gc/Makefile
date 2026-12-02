@@ -12,6 +12,10 @@ MEMFILES  := $(addsuffix .memfile, $(ELFS))
 
 all: $(OBJDUMPS) $(MEMFILES)
 
+.INTERMEDIATE: cacheReread.s cacheRereadCmo.s
+cacheReread.s: cacheReread.inc
+cacheRereadCmo.s: cacheRereadCmo.inc
+
 # Create disassembly
 %.elf.objdump: %.elf
 	riscv64-unknown-elf-objdump -S -D $< > $@
