@@ -290,6 +290,11 @@ module testbench;
   counter #(3) RstCounter(clk, ResetCntRst, ResetCntEn, ResetCount);
 
   if (CACHE_RESET_SHORT_PULSE) begin : shortresetcheck
+    localparam int INUMBANKS = P.ICACHE_SUPPORTED && P.ZCA_SUPPORTED && P.ICACHE_LINELENINBITS > P.AHBW ? 2 : 1;
+    localparam int DNUMBANKS = P.DCACHE_SUPPORTED && P.ZICCLSM_SUPPORTED ? 2 : 1;
+    localparam int IDATA_DEPTH = P.BUS_SUPPORTED && P.ICACHE_SUPPORTED ? P.ICACHE_WAYSIZEINBYTES*8/P.AHBW/INUMBANKS : 0;
+    localparam int DDATA_DEPTH = P.BUS_SUPPORTED && P.DCACHE_SUPPORTED ? P.DCACHE_WAYSIZEINBYTES*8/P.LLEN/DNUMBANKS : 0;
+    localparam int SHORT_RESET_TIMEOUT = ((IDATA_DEPTH > DDATA_DEPTH) ? IDATA_DEPTH : DDATA_DEPTH) + 8;
     typedef enum logic [1:0] {WAIT_SYNC, CHECK_STALE, CHECK_SWEEP, WAIT_RELEASE} shortresetstate;
     shortresetstate Phase;
     int unsigned WaitCycles;
@@ -312,8 +317,8 @@ module testbench;
         WaitCycles <= 0;
         SawReset <= 1'b0;
       end else if (CurrState == STATE_SHORT_RESET_WAIT) begin
-        if (WaitCycles == 127 && !ShortResetReleased)
-          $fatal(1, "One-cycle cache warm reset timed out after 128 cycles");
+        if (WaitCycles == SHORT_RESET_TIMEOUT - 1 && !ShortResetReleased)
+          $fatal(1, "One-cycle cache warm reset timed out after %0d cycles", SHORT_RESET_TIMEOUT);
         WaitCycles <= WaitCycles + 1;
         if (reset) SawReset <= 1'b1;
 
@@ -509,38 +514,21 @@ module testbench;
       end
     end
   end else if (P.BUS_SUPPORTED) begin : bus_supported
+    if (P.BOOTROM_SUPPORTED) begin : bootromimage
+      always @(posedge clk)
+        if (LoadMem && (TEST == "buildroot" || TEST == "fpga")) begin
+          integer bootMemFile, bootReadResult;
+          bootMemFile = $fopen(bootmemfilename, "rb");
+          if (bootMemFile == 0) $fatal(1, "Could not open file %s", bootmemfilename);
+          bootReadResult = $fread(dut.uncoregen.uncore.bootrom.bootrom.memory.ROM, bootMemFile);
+          $fclose(bootMemFile);
+        end
+    end
     always @(posedge clk) begin
       if (LoadMem) begin
-        if (TEST == "buildroot") begin
-          memFile = $fopen(bootmemfilename, "rb");
-          if (memFile == 0) begin
-            $display("Error: Could not open file %s", memfilename);
-            $finish;
-          end
-          if (P.BOOTROM_SUPPORTED)
-            readResult = $fread(dut.uncoregen.uncore.bootrom.bootrom.memory.ROM, memFile);
-          else begin
-            $display("Buildroot test requires BOOTROM_SUPPORTED");
-            $finish;
-          end
-          $fclose(memFile);
-          memFile = $fopen(memfilename, "rb");
-          if (memFile == 0) begin
-            $display("Error: Could not open file %s", memfilename);
-            $finish;
-          end
-          readResult = $fread(dut.uncoregen.uncore.ram.ram.memory.ram.RAM, memFile);
-          $fclose(memFile);
-        end else if (TEST == "fpga") begin
-          memFile = $fopen(bootmemfilename, "rb");
-          if (memFile == 0) begin
-            $display("Error: Could not open file %s", memfilename);
-            $finish;
-          end
-          if (P.BOOTROM_SUPPORTED) begin
-            readResult = $fread(dut.uncoregen.uncore.bootrom.bootrom.memory.ROM, memFile);
-          end
-          $fclose(memFile);
+        if (TEST == "buildroot" || TEST == "fpga") begin
+          if (TEST == "buildroot" && !P.BOOTROM_SUPPORTED)
+            $fatal(1, "Buildroot test requires BOOTROM_SUPPORTED");
           memFile = $fopen(memfilename, "rb");
           if (memFile == 0) begin
             $display("Error: Could not open file %s", memfilename);
@@ -687,6 +675,9 @@ module testbench;
   // watch for problems such as lockup, reading uninitialized memory, bad configs
 `ifdef MEMPIPE_PROBE
   `include "mempipeprobe.svh"
+`endif
+`ifdef CACHE_BANK_EVENTS
+  `include "unit/cache_bank_events.svh"
 `endif
   watchdog #(P.XLEN, 1000000) watchdog(.clk, .reset, .TEST);  // check if PCW is stuck
   ramxdetector #(P.XLEN, P.LLEN) ramxdetector(clk, dut.core.lsu.MemRWM[1], dut.core.TrapM, dut.core.lsu.ReadDataM,

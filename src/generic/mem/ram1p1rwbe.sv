@@ -32,7 +32,19 @@ module ram1p1rwbe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 4
   ///////////////////////////////////////////////////////////////////////////////
   // TRUE SRAM macro
   ///////////////////////////////////////////////////////////////////////////////
-  if ((USE_SRAM == 1) & (WIDTH == 128) & (DEPTH == 64)) begin // Cache data subarray
+  if ((USE_SRAM == 1) && ((WIDTH == 64 && (DEPTH == 256 || DEPTH == 512)) || (WIDTH == 32 && DEPTH == 512))) begin : cachebank
+    logic MacroCEB, MacroWEB;
+    logic [WIDTH-1:0] MacroBWEB;
+    assign MacroCEB = ~ce;
+    assign MacroWEB = ~we;
+    for (genvar b = 0; b < WIDTH; b++) assign MacroBWEB[b] = ~bwe[b/8];
+    if (DEPTH == 256)
+      ram1p1rwbe_256x64 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB(MacroBWEB), .Q(dout));
+    else if (WIDTH == 64)
+      ram1p1rwbe_512x64 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB(MacroBWEB), .Q(dout));
+    else
+      ram1p1rwbe_512x32 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB(MacroBWEB), .Q(dout));
+  end else if ((USE_SRAM == 1) & (WIDTH == 128) & (DEPTH == 64)) begin // Legacy 64x128 mapping
     genvar index;
     // 64 x 128-bit SRAM
     logic [WIDTH-1:0] BitWriteMask;

@@ -34,6 +34,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   input  logic [3:0] CMOpM,             // 0001: cbo.inval; 0010: cbo.clean; 0100: cbo.flush; 1000: cbo.zero
   // Bus controls
   input  logic       CacheBusAck,       // Bus operation completed
+  input  logic       BusCaptureEn,
+  input  logic       FillBeatZero,
   output logic [1:0] CacheBusRW,        // [1] Read (cache line fetch) or [0] write bus (cache line writeback)
   // performance counter outputs
   output logic       CacheMiss,         // Cache miss
@@ -45,6 +47,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   input  logic       HitLineDirty,      // The cache hit way is dirty
   input  logic       FlushAdrFlag,      // On last set of a cache flush
   input  logic       FlushWayFlag,      // On the last way for any set of a cache flush
+  input  logic       ResetAdrFlag,
+  input  logic       ZeroRowFlag,
   output logic       SelAdrData,        // [0] SRAM reads from NextAdr, [1] SRAM reads from PAdr
   output logic       SelAdrTag,         // [0] SRAM reads from NextAdr, [1] SRAM reads from PAdr
   output logic       SetValid,          // Set the valid bit in the selected way and set
@@ -54,6 +58,11 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   output logic       SelWriteback,      // Overrides cached tag check to select a specific way and set for writeback
   output logic       LRUWriteEn,        // Update the LRU state
   output logic       SelVictim,         // Overrides HitWay Tag matching.  Selects the victim tag/data regardless of hit
+  output logic       CaptureActiveWay,
+  output logic       SelActiveWay,
+  output logic       InvalidateVictim,
+  output logic       DataFillWriteEn,
+  output logic       ZeroLineEn,
   output logic       FlushAdrCntEn,     // Enable the counter for Flush Adr
   output logic       FlushWayCntEn,     // Enable the way counter during a flush
   output logic       FlushCntRst,       // Reset both flush counters
@@ -87,7 +96,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                            STATE_ADDRESS_SETUP,  // required for back to back reads. structural hazard on writing SRAM
                            // flush cache
                            STATE_FLUSH,
-                           STATE_FLUSH_WRITEBACK
+                           STATE_FLUSH_WRITEBACK,
+                           STATE_ZERO
                            } statetype;
 
   statetype CurrState, NextState;
@@ -120,7 +130,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
   always_comb begin
     NextState = STATE_ACCESS;
     case (CurrState)                                                                                        // exclusion-tag: icache state-case
-      STATE_RESET:           if (FlushAdrFlag)                                     NextState = STATE_RESET_WAIT;
+      STATE_RESET:           if (ResetAdrFlag)                                     NextState = STATE_RESET_WAIT;
                              else                                                  NextState = STATE_RESET;
       STATE_RESET_WAIT:      if (resetDelay)                                       NextState = STATE_RESET_WAIT;
                              else                                                  NextState = STATE_ACCESS;
@@ -131,7 +141,8 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
       STATE_ACCESS:          if (FlushCache & ~READ_ONLY_CACHE)                    NextState = STATE_FLUSH;           // exclusion-tag: icache FLUSHStatement
                              else if (AnyMiss & (READ_ONLY_CACHE | ~LineDirty))    NextState = STATE_FETCH;           // exclusion-tag: icache FETCHStatement
                              else if ((AnyMiss | CMOWriteback) & ~READ_ONLY_CACHE) NextState = STATE_WRITEBACK;       // exclusion-tag: icache WRITEBACKStatement
-                             else if ((|CMOpM) & ~CMOWriteback)                    NextState = STATE_ADDRESS_SETUP;   // any CMO without dirty writeback: stall and re-read SRAM next cycle
+                             else if (CMOZeroNoEviction & ~READ_ONLY_CACHE)        NextState = STATE_ZERO;
+                             else if ((|CMOpM) & ~CMOWriteback & ~CMOZeroNoEviction) NextState = STATE_ADDRESS_SETUP;
                              else if (CleanUpdateHit & ~Stall)                     NextState = STATE_RE_READ;
                              else                                                  NextState = STATE_ACCESS;
       STATE_RE_READ:         if (FlushCache & ~READ_ONLY_CACHE)                    NextState = STATE_FLUSH;
@@ -143,8 +154,11 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                              else                                                  NextState = STATE_ACCESS;
       // exclusion-tag-start: icache case
       STATE_WRITEBACK:       if (CacheBusAck & ~(|CMOpM[3:1]))                     NextState = STATE_FETCH; // exclusion-tag: cachefsm-writeback-arm
+                             else if (CacheBusAck & CMOpM[CMO_ZERO])               NextState = STATE_ZERO;
                              else if (CacheBusAck)                                 NextState = STATE_ADDRESS_SETUP;   // ADDRESS_SETUP lowers CacheStall
                              else                                                  NextState = STATE_WRITEBACK;
+      STATE_ZERO:            if (ZeroRowFlag)                                      NextState = STATE_ADDRESS_SETUP;
+                             else                                                  NextState = STATE_ZERO;
       // eviction needs a delay as the bus fsm does not correctly handle sending the write command at the same time as getting back the bus ack.
       STATE_FLUSH:           if (LineDirty)                                        NextState = STATE_FLUSH_WRITEBACK;
                              else if (FlushFlag)                                   NextState = STATE_ADDRESS_SETUP;
@@ -174,41 +188,48 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                       (CurrState == STATE_FETCH) |
                       (CurrState == STATE_WRITEBACK) |
                       (CurrState == STATE_WRITE_LINE) |  // this cycle writes the sram, must keep stalling so the next cycle can read the next hit/miss unless it's a write.
+                      (CurrState == STATE_ZERO) |
                       (CurrState == STATE_FLUSH) |
                       (CurrState == STATE_FLUSH_WRITEBACK) |
                       (CurrState == STATE_RESET_WAIT) |
                       (CurrState == STATE_INVALIDATE) |
                       (CurrState == STATE_INVALIDATE_WAIT);
   // write enables internal to cache
-  assign SetValid = CurrState == STATE_WRITE_LINE |
-                    (CurrState == STATE_ACCESS & CMOZeroNoEviction) |
-                    (CurrState == STATE_WRITEBACK & CacheBusAck & CMOpM[CMO_ZERO]);
+  assign SetValid = (CurrState == STATE_WRITE_LINE) | (CurrState == STATE_ZERO & ZeroRowFlag);
   assign ClearValid = (CurrState == STATE_ACCESS & (CMOpM[CMO_INVAL] | (CMOpM[CMO_FLUSH] & ~HitLineDirty))) |
                       (CurrState == STATE_WRITEBACK & CMOpM[CMO_FLUSH] & CacheBusAck);
-  assign LRUWriteEn = (((CurrState == STATE_ACCESS & (AnyHit | CMOZeroNoEviction)) |
-                       (CurrState == STATE_WRITE_LINE)) & ~FlushStage) |
-                      (CurrState == STATE_WRITEBACK & CMOpM[CMO_ZERO] & CacheBusAck);
+  assign LRUWriteEn = ((CurrState == STATE_ACCESS & AnyHit) | (CurrState == STATE_WRITE_LINE) |
+                       (CurrState == STATE_ZERO & ZeroRowFlag)) & ~FlushStage;
+  assign InvalidateVictim = DataFillWriteEn & FillBeatZero;
+  assign DataFillWriteEn = (CurrState == STATE_FETCH) & BusCaptureEn;
+  assign ZeroLineEn = CurrState == STATE_ZERO;
+  assign CaptureActiveWay = (CurrState == STATE_ACCESS) & (AnyMiss | CMOWriteback | CMOZeroNoEviction);
+  // cbo.zero hits also set Valid; update LRU for ActiveWay, not the victim.
+  assign SelActiveWay = (CurrState == STATE_WRITEBACK) | (CurrState == STATE_FETCH) |
+                        (CurrState == STATE_WRITE_LINE) | (CurrState == STATE_ZERO);
   // exclusion-tag-start: icache flushdirtycontrols
-  assign SetDirty = (CurrState == STATE_ACCESS & (AnyUpdateHit | CMOZeroNoEviction)) |         // exclusion-tag: icache SetDirty
+  assign SetDirty = (CurrState == STATE_ACCESS & AnyUpdateHit) |         // exclusion-tag: icache SetDirty
                     (CurrState == STATE_WRITE_LINE & (CacheRW[0])) |
-                    (CurrState == STATE_WRITEBACK & (CMOpM[CMO_ZERO] & CacheBusAck));
+                    (CurrState == STATE_ZERO & ZeroRowFlag);
   assign ClearDirty = (CurrState == STATE_WRITE_LINE & ~(CacheRW[0])) |   // exclusion-tag: icache ClearDirty
                       (CurrState == STATE_FLUSH & LineDirty) | // This is wrong in a multicore snoop cache protocol.  Dirty must be cleared concurrently and atomically with writeback.  For single core cannot clear after writeback on bus ack and change flushadr.  Clears the wrong set.
   // Flush and eviction controls
                       CurrState == STATE_WRITEBACK & (CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH]) & CacheBusAck;
-  assign SelVictim = (CurrState == STATE_WRITEBACK & ((~CacheBusAck & ~(CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH])) | (CacheBusAck & CMOpM[CMO_ZERO]))) |
-                     (CurrState == STATE_ACCESS & ((AnyMiss & LineDirty) | (CMOZeroNoEviction & ~Hit))) |
-                     (CurrState == STATE_WRITE_LINE);
+  assign SelVictim = CurrState == STATE_ACCESS & AnyMiss & LineDirty;
   assign SelWriteback = (CurrState == STATE_WRITEBACK & (CMOpM[CMO_CLEAN] | CMOpM[CMO_FLUSH] | ~CacheBusAck)) | // exclusion-tag: cachefsm-sel-writeback
                         (CurrState == STATE_ACCESS & AnyMiss & LineDirty);
   assign FlushAdrCntEn = (CurrState == STATE_RESET) |
                          (CurrState == STATE_INVALIDATE) |
+                         (CurrState == STATE_ZERO) |
                          (CurrState == STATE_FLUSH_WRITEBACK & FlushWayFlag & CacheBusAck) |
                          (CurrState == STATE_FLUSH & FlushWayFlag & ~LineDirty);
   assign FlushWayCntEn = (CurrState == STATE_FLUSH & ~LineDirty) |
                          (CurrState == STATE_FLUSH_WRITEBACK & CacheBusAck);
-  assign FlushCntRst = (CurrState == STATE_FLUSH & FlushFlag & ~LineDirty) |
-                       (CurrState == STATE_FLUSH_WRITEBACK & FlushFlag & CacheBusAck);
+  assign FlushCntRst = (CurrState == STATE_ACCESS) | (CurrState == STATE_RESET_WAIT) |
+                       (CurrState == STATE_INVALIDATE_WAIT) |
+                       (CurrState == STATE_FLUSH & FlushFlag & ~LineDirty) |
+                       (CurrState == STATE_FLUSH_WRITEBACK & FlushFlag & CacheBusAck) |
+                       (CurrState == STATE_ZERO & ZeroRowFlag);
   // exclusion-tag-end: icache flushdirtycontrols
   // Bus interface controls
   assign CacheBusRW[1] = (CurrState == STATE_ACCESS & AnyMiss & ~LineDirty) | // exclusion-tag: icache CacheBusRCauses
@@ -228,6 +249,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                       (CurrState == STATE_FETCH) |
                       (CurrState == STATE_WRITEBACK) |
                       (CurrState == STATE_WRITE_LINE) |
+                      (CurrState == STATE_ZERO) |
                       resetDelay |
                       (CurrState == STATE_RESET_WAIT) |
                       (CurrState == STATE_INVALIDATE_WAIT);
@@ -236,6 +258,7 @@ module cachefsm import cvw::*; #(parameter READ_ONLY_CACHE = 0) (
                      (CurrState == STATE_FETCH) |
                      (CurrState == STATE_WRITEBACK) |
                      (CurrState == STATE_WRITE_LINE) |
+                     (CurrState == STATE_ZERO) |
                      resetDelay |
                      (CurrState == STATE_RESET_WAIT) |
                      (CurrState == STATE_INVALIDATE_WAIT);

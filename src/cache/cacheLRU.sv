@@ -22,12 +22,11 @@ module cacheLRU
   input  logic                reset,
   input  logic                InvalidateFlushStage,
   input  logic                CacheEn,         // Enable the cache memory arrays.  Disable hold read data constant
-  input  logic [NUMWAYS-1:0]  HitWay,          // Which way is valid and matches PAdr's tag
+  input  logic [NUMWAYS-1:0]  LRUUpdateWay,    // Way accessed or installed
   input  logic [NUMWAYS-1:0]  ValidWay,        // Which ways for a particular set are valid, ignores tag
   input  logic [SETLEN-1:0]   CacheSetLRU,     // Cache set, the output of the address select mux: NextSet, PAdr, or FlushAdr
   input  logic [SETLEN-1:0]   PAdr,            // Physical address
   input  logic                LRUWriteEn,      // Update the LRU state
-  input  logic                SetValid,        // Line fill on a miss: update LRU with VictimWay rather than HitWay
   input  logic                InvalidateCache, // Clear all valid bits
   output logic [NUMWAYS-1:0]  VictimWay        // LRU selects a victim to evict
 );
@@ -36,7 +35,7 @@ module cacheLRU
 
   logic [NUMWAYS-2:0]                  LRUMemory [NUMSETS-1:0];
   logic [NUMWAYS-2:0]                  CurrLRU, NextLRU, ReadLRU, BypassedLRU;
-  logic [LOGNUMWAYS-1:0]               HitWayEncoded, Way;
+  logic [LOGNUMWAYS-1:0]               Way;
   logic [NUMWAYS-2:0]                  WayExpanded;
   logic                                AllValid;
   logic                                ForwardLRU;
@@ -54,7 +53,7 @@ module cacheLRU
   logic [LOGNUMWAYS-1:0]               FirstZeroWay;
   logic [LOGNUMWAYS-1:0]               VictimWayEnc;
 
-  binencoder #(NUMWAYS) hitwayencoder(HitWay, HitWayEncoded);
+  binencoder #(NUMWAYS) updatewayencoder(.A(LRUUpdateWay), .Y(Way));
 
   assign AllValid = &ValidWay;
 
@@ -69,9 +68,6 @@ module cacheLRU
     return log2;
   endfunction // log2
   // coverage on
-
-  // On a miss we need to ignore HitWay and derive the new replacement bits with the VictimWay.
-  mux2 #(LOGNUMWAYS) WayMuxEnc(HitWayEncoded, VictimWayEnc, SetValid, Way);
 
   // bit duplication
   // expand Way MSB first as {Way[3], {2{Way[2]}}, {4{Way[1]}}, {8{Way[0]}}} (16-way example)

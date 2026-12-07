@@ -37,6 +37,9 @@ module buscachefsm #(
 
   // ahb cache interface locals.
   output logic                   CaptureEn,          // Enable updating the Fetch buffer with valid data from HRDATA
+  output logic                   BusCaptureEn,       // Accepted cached refill data beat
+  output logic                   BusWritebackHold,   // Hold the SRAM read during a writeback wait state
+  output logic                   CacheWritebackDataPhase,
 
   // cache interface
   input  logic [1:0]             CacheBusRW,         // Cache bus operation, 01: writeback, 10: fetch
@@ -103,8 +106,15 @@ module buscachefsm #(
 
   // IEU, LSU, and IFU controls
   // Used to store data from data phase of AHB.
-  flopenr #(AHBWLOGBWPL) BeatCountReg(HCLK, ~HRESETn | BeatCntReset, BeatCntEn, NextBeatCount, BeatCount); // exclusion-tag: buscachefsm-beat-count-reset
-  flopenr #(AHBWLOGBWPL) BeatCountDelayedReg(HCLK, ~HRESETn | BeatCntReset, BeatCntEn, BeatCount, BeatCountDelayed); // exclusion-tag: buscachefsm-beat-count-delayed-reset
+  if (BeatCountThreshold == 0) begin : singlebeat
+    assign BeatCount = '0;
+    assign BeatCountDelayed = '0;
+  end else begin : multibeat
+    logic BeatReset;
+    assign BeatReset = ~HRESETn | BeatCntReset;
+    flopenr #(AHBWLOGBWPL) BeatCountReg(.clk(HCLK), .reset(BeatReset), .en(BeatCntEn), .d(NextBeatCount), .q(BeatCount)); // exclusion-tag: buscachefsm-beat-count-reset
+    flopenr #(AHBWLOGBWPL) BeatCountDelayedReg(.clk(HCLK), .reset(BeatReset), .en(BeatCntEn), .d(BeatCount), .q(BeatCountDelayed)); // exclusion-tag: buscachefsm-beat-count-delayed-reset
+  end
   assign NextBeatCount = BeatCount + 1'b1;
 
   assign FinalBeatCount = BeatCountDelayed == BeatCountThreshold[AHBWLOGBWPL-1:0];
@@ -112,7 +122,10 @@ module buscachefsm #(
                      (NextState == ADR_PHASE & |CacheBusRW & HREADY)) & ~Flush;
   assign BeatCntReset = NextState == ADR_PHASE;
 
-  assign CaptureEn = (CurrState == DATA_PHASE & BusRW[1] & ~Flush) | (CurrState == CACHE_FETCH & HREADY);
+  assign BusCaptureEn = (CurrState == CACHE_FETCH) & HREADY;
+  assign BusWritebackHold = (CurrState == CACHE_WRITEBACK) & ~HREADY;
+  assign CacheWritebackDataPhase = (CurrState == CACHE_WRITEBACK) & ~BusCMOZero;
+  assign CaptureEn = (CurrState == DATA_PHASE & BusRW[1] & ~Flush) | BusCaptureEn;
   assign CacheAccess = CurrState == CACHE_FETCH | CurrState == CACHE_WRITEBACK;
 
   // An uncached cbo.zero stalls through its final beat and retires in MEM3, like an uncached store, so the next

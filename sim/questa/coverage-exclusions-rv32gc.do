@@ -184,7 +184,7 @@ ExcludeRows /core/ifu e {BusCommittedF_1}
 
 # I$ (cache READ_ONLY_CACHE = 1).  The IFU ties FlushCache and CMOpM to 0 and never writes (CacheRWF[0] = 0), and a
 # read-only cache has no dirty bits (Dirty = 0, so LineDirty = HitDirtyWay = 0).  So the I$ never enters
-# STATE_WRITEBACK, STATE_FLUSH or STATE_FLUSH_WRITEBACK, never sets a dirty bit or executes a CMO, and never
+# STATE_WRITEBACK, STATE_ZERO, STATE_FLUSH or STATE_FLUSH_WRITEBACK, never sets a dirty bit or executes a CMO, and never
 # selects a D$ writeback address. Both SRAMs select FlushAdr on reset; invalidation selects it only for tags.
 # The STATE_ACCESS case arm also starts on this line (branch 1); only the taken flush branch is unreachable.
 set icFlushLine [TagLine ${SRC}/cache/cachefsm.sv "icache FLUSHStatement"]
@@ -193,11 +193,10 @@ coverage exclude -scope $IC/cachefsm -linerange $icFlushLine -item s 1
 coverage exclude -scope $IC/cachefsm -linerange [TagLine ${SRC}/cache/cachefsm.sv "icache WRITEBACKStatement"] -item bs 1
 coverage exclude -scope $IC/cachefsm -linerange [TagLine ${SRC}/cache/cachefsm.sv cachefsm-writeback-arm]-[TagLine ${SRC}/cache/cachefsm.sv cachefsm-flush-writeback-wait]
 ExcludeTermRows $IC/cachefsm e {{CacheRWF\[0\]_1} FlushCache_1 AnyUpdateHit_1 LineDirty_1 {(CurrState == STATE_WRITEBACK)_1}
-  {(CurrState == STATE_FLUSH)_1} {(CurrState == STATE_FLUSH_WRITEBACK)_1}}
+  {(CurrState == STATE_ZERO)_1} {(CurrState == STATE_FLUSH)_1} {(CurrState == STATE_FLUSH_WRITEBACK)_1}}
 ExcludeRows $IC/cachefsm e {Hit_*} [TagLine ${SRC}/cache/cachefsm.sv "icache storeAMO1"]
 ExcludeRows $IC/cachefsm e {{(CurrState == STATE_ACCESS)_*} {(CurrState == STATE_WRITE_LINE)_*}} [TagLine ${SRC}/cache/cachefsm.sv "icache SetDirty"]
 ExcludeRows $IC/cachefsm e {{(CurrState == STATE_FLUSH)_0} LineDirty_0} [TagLine ${SRC}/cache/cachefsm.sv "icache ClearDirty"]
-ExcludeRows $IC/cachefsm e {CacheBusAck_* {(CurrState == STATE_ACCESS)_*} AnyMiss_* {+(CurrState == STATE_WRITE_LINE)*}}
 ExcludeRows $IC/cachefsm e {CacheBusAck_* {(CurrState == STATE_ACCESS)_*} AnyMiss_*} [TagLine ${SRC}/cache/cachefsm.sv cachefsm-sel-writeback]
 ExcludeRows $IC/cachefsm e {LineDirty_* CacheBusAck_* {+(CurrState == STATE_FLUSH)*}}
 ExcludeRows $IC/cachefsm e {{(CurrState == STATE_ACCESS)_*} LoadMiss_* CacheBusAck_*} [TagLine ${SRC}/cache/cachefsm.sv "icache CacheBusW"]
@@ -207,8 +206,6 @@ for {set i 0} {$i < 4} {incr i} {
   set way "$IC/CacheWays\[$i\]"
   ExcludeRows $way e {ClearValid_1 SelectedWay_*}
   ExcludeRows $way e {SetDirty_1 SelectedWay_*}
-  ExcludeRows $way e {SetDirtyWay_1}
-  ExcludeRows $way e {ClearValidWay_1 FlushStage_*}
   ExcludeRows $way e {SelectedDirty_* HitDirtyWay_1}
 }
 
@@ -276,13 +273,6 @@ foreach fsm [list $ICBUS/AHBBuscachefsm $DCBUS/AHBBuscachefsm] {
 }
 ExcludeRows $ICBUS/AHBBuscachefsm c {CacheAccess_0 +|BeatCount_* +Flush_*}
 ExcludeRows $DCBUS/AHBBuscachefsm c {CacheAccess_0 +|BeatCount_* +Flush_*}
-
-# I$ fetch buffer: CaptureEn = 0 at a nonzero BeatCountDelayed needs an I$ line fill that pauses or stops after its
-# first beat.  It never does: the slaves add no wait states (RAM_LATENCY = 0, rom_ahb ties HREADY to 1), the EBU
-# keeps the bus with the IFU for the whole burst, and the fill is never flushed (see the fill note above).
-for {set i 1} {$i < 16} {incr i} {
-  ExcludeGenRows $ICBUS "fetchbufferbeat\[$i\]" e [list CaptureEn_0 "+($i == BeatCountDelayed)*"]
-}
 
 ######################################################################################################
 # LSU

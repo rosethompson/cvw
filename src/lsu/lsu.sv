@@ -313,18 +313,21 @@ module lsu import cvw::*; #(parameter cvw_t P) (
   end else
     assign DTIMReadDataWordM = '0;
   if (P.BUS_SUPPORTED) begin : bus
-    if (P.DCACHE_SUPPORTED) begin : dcache
-      localparam   LLENWORDSPERLINE = P.DCACHE_LINELENINBITS/P.LLEN;             // Number of LLEN words in cacheline
-      localparam   LLENLOGBWPL = $clog2(LLENWORDSPERLINE);                       // Log2 of ^
+    if (P.DCACHE_SUPPORTED && P.DCACHE_LINELENINBITS < (MISALIGN_SUPPORT ? 2*P.LLEN : P.LLEN)) begin : invaliddcache
+      $error("Enabled D$ line must be at least LLEN bits, or 2*LLEN with Zicclsm");
+    end else if (P.DCACHE_SUPPORTED) begin : dcache
       localparam   BEATSPERLINE = P.DCACHE_LINELENINBITS/P.AHBW;                 // Number of AHBW words (beats) in cacheline
-      localparam   AHBWLOGBWPL = $clog2(BEATSPERLINE);                           // Log2 of ^
+      localparam   AHBWLOGBWPL = (BEATSPERLINE > 1) ? $clog2(BEATSPERLINE) : 1;
       localparam   LINELEN = P.DCACHE_LINELENINBITS;                             // Number of bits in cacheline
       localparam   LLENPOVERAHBW = P.LLEN / P.AHBW;                              // Number of AHB beats in a LLEN word. AHBW cannot be larger than LLEN. (implementation limitation)
-      localparam   CACHEWORDLEN = P.ZICCLSM_SUPPORTED ? 2*P.LLEN : P.LLEN;       // Width of the cache's input and output data buses.  Misaligned doubles width for fast access
+      localparam   DCACHE_BANK_WIDTH = P.LLEN;
+      localparam   DCACHE_NUMBANKS = MISALIGN_SUPPORT ? 2 : 1;
+      localparam   CACHEWORDLEN = DCACHE_NUMBANKS * DCACHE_BANK_WIDTH;
 
-      logic [LINELEN-1:0]      FetchBuffer;                                      // Temporary buffer to hold partially fetched cacheline
+      logic [CACHEWORDLEN-1:0] FetchBuffer;                                      // Demand words from refill
       logic [P.PA_BITS-1:0]    DCacheBusAdr;                                     // Cacheline address to fetch or writeback.
-      logic [AHBWLOGBWPL-1:0]  BeatCount;                                        // Position within a cacheline.  ahbcacheinterface to cache
+      logic [AHBWLOGBWPL-1:0]  BeatCount, BeatCountDelayed;
+      logic                    BusCaptureEn, BusWritebackHold, CacheWritebackDataPhase;
       logic                    DCacheBusAck;                                     // ahbcacheinterface completed fetch or writeback
       logic                    SelBusBeat;                                       // ahbcacheinterface selects position in cacheline with BeatCount
       logic [1:0]              CacheBusRW;                                       // Cache sends request to ahbcacheinterface
@@ -357,11 +360,12 @@ module lsu import cvw::*; #(parameter cvw_t P) (
 
       cache #(.P(P), .PA_BITS(P.PA_BITS), .LINELEN(P.DCACHE_LINELENINBITS), .NUMSETS(P.DCACHE_WAYSIZEINBYTES*8/LINELEN),
               .OFFSETLEN(OFFSETLEN), .SETLEN(SETLEN),
-              .NUMWAYS(P.DCACHE_NUMWAYS), .LOGBWPL(LLENLOGBWPL), .WORDLEN(CACHEWORDLEN), .MUXINTERVAL(P.LLEN), .READ_ONLY_CACHE(0)) dcache(
+              .NUMWAYS(P.DCACHE_NUMWAYS), .AHBWLOGBWPL(AHBWLOGBWPL), .WORDLEN(CACHEWORDLEN), .MUXINTERVAL(P.LLEN), .READ_ONLY_CACHE(0),
+              .BANK_WIDTH(DCACHE_BANK_WIDTH), .NUMBANKS(DCACHE_NUMBANKS)) dcache(
         .clk, .reset, .MemReset, .MemResetDone(DataMemResetDone), .Stall(GatedStallW & ~SelSpillE), .SelBusBeat, .FlushStage(LSUFlushW),
         .CacheRW(CacheRWM),
         .FlushCache(FlushDCache), .NextSet(IEUAdrExtE[OFFSETLEN+SETLEN-1:0]), .PAdr(PAdrM),
-        .ByteMask(ByteMaskSpillM), .BeatCount(BeatCount[AHBWLOGBWPL-1:AHBWLOGBWPL-LLENLOGBWPL]),
+        .ByteMask(ByteMaskSpillM), .BeatCount, .BeatCountDelayed, .BusCaptureEn, .BusWritebackHold, .CacheWritebackDataPhase, .BusReadData(HRDATA),
         .WriteData(LSUWriteDataSpillM), .SelHPTW,
         .CacheStall(DCacheStallM), .CacheMiss(DCacheMiss), .CacheAccess(DCacheAccess),
         .CacheCommitted(DCacheCommittedM),
@@ -369,11 +373,13 @@ module lsu import cvw::*; #(parameter cvw_t P) (
         .FetchBuffer, .CacheBusRW(CacheBusRW),
         .CacheBusAck(DCacheBusAck), .InvalidateCache(1'b0), .InvalidateFlushStage(LSUFlushW), .CMOpM(CacheCMOpM));
 
-      ahbcacheinterface #(.P(P), .BEATSPERLINE(BEATSPERLINE), .AHBWLOGBWPL(AHBWLOGBWPL), .LINELEN(LINELEN), .LLENPOVERAHBW(LLENPOVERAHBW), .READ_ONLY_CACHE(0)) ahbcacheinterface(
+      ahbcacheinterface #(.P(P), .BEATSPERLINE(BEATSPERLINE), .AHBWLOGBWPL(AHBWLOGBWPL), .LINELEN(LINELEN),
+                          .LLENPOVERAHBW(LLENPOVERAHBW), .READ_ONLY_CACHE(0), .NUMBANKS(DCACHE_NUMBANKS), .BANK_WIDTH(DCACHE_BANK_WIDTH)) ahbcacheinterface(
         .HCLK(clk), .HRESETn(~reset), .Flush(LSUFlushW),
         .HRDATA, .HWDATA(LSUHWDATA), .HWSTRB(LSUHWSTRB),
         .HSIZE(LSUHSIZE), .HBURST(LSUHBURST), .HTRANS(LSUHTRANS), .HWRITE(LSUHWRITE), .HREADY(LSUHREADY),
-        .BeatCount, .SelBusBeat, .CacheReadDataWordM(DCacheReadDataWordM[P.LLEN-1:0]), .WriteDataM(LSUWriteDataM),
+        .BeatCount, .BeatCountDelayed, .BusCaptureEn, .BusWritebackHold, .CacheWritebackDataPhase,
+        .SelBusBeat, .CacheReadDataWordM(DCacheReadDataWordM[P.LLEN-1:0]), .WriteDataM(LSUWriteDataM),
         .Size(LSUSizeM), .HADDR(LSUHADDR), .CacheBusAdr(DCacheBusAdr), .CacheBusRW, .BusAtomic, .BusCMOZero, .CacheableOrFlushCacheM,
         .CacheBusAck(DCacheBusAck), .FetchBuffer, .PAdr(PAdrM),
         .Cacheable(CacheableOrFlushCacheM), .BusRW, .Stall(GatedStallW),

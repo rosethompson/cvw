@@ -1,6 +1,7 @@
 // mempipeprobe.svh — cycle trace of the HPTW / LSU / D$ / bus / IFU arbitration.
 // State legends: HPTW 0..9=L0_ADR,L0_RD,L1_ADR,L1_RD,L2_ADR,L2_RD,L3_ADR,L3_RD,L4_ADR,L4_RD 10=LEAF 11=IDLE 12=UPDATE_PTE 13=FAULT;
-//   D$/I$ 0=ACCESS 1=FETCH 2=WRITEBACK 3=WRITE_LINE 4=ADDRESS_SETUP 5=FLUSH 6=FLUSH_WRITEBACK; busfsm 0=ADR 1=DATA 2=ATOMIC_READ 3=ATOMIC 4=MEM3 5=CACHE_FETCH 6=CACHE_WRITEBACK
+//   D$/I$ 0=RESET 1=RESET_WAIT 2=INVALIDATE 3=INVALIDATE_WAIT 4=ACCESS 5=RE_READ 6=FETCH 7=WRITEBACK 8=WRITE_LINE 9=ADDRESS_SETUP 10=FLUSH 11=FLUSH_WRITEBACK 12=ZERO
+//   busfsm 0=ADR 1=DATA 2=ATOMIC_READ 3=ATOMIC 4=MEM3 5=CACHE_FETCH 6=CACHE_WRITEBACK
 // Debug aid only (issue #1538 / #1766). Included from testbench.sv under `ifdef MEMPIPE_PROBE.
 // Plusargs: +PROBE_T0=<time> +PROBE_T1=<time> window (default whole run);
 //           +PROBE_ALL=1 print every cycle in the window (default: only "interesting" cycles);
@@ -18,8 +19,9 @@
   assign probe_pahit = (|dut.core.lsu.bus.dcache.CacheRWM | |dut.core.lsu.bus.dcache.BusRW) &
                        (dut.core.lsu.PAdrM >= probe_pa_lo) & (dut.core.lsu.PAdrM <= probe_pa_hi);
   assign probe_interesting = (dut.core.lsu.hptw.hptw.WalkerState != 4'd11) |
-                             dut.core.lsu.hptw.hptw.TLBMissOrUpdateDA | dut.core.lsu.HPTWFlushW | dut.core.lsu.LSUFlushW |
-                             (dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState != 4'd0) |
+                             dut.core.lsu.DTLBMissOrUpdateDAM | dut.core.lsu.ITLBMissOrUpdateAF |
+                             dut.core.lsu.HPTWFlushW | dut.core.lsu.LSUFlushW |
+                             (dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState != 4'd4) |
                              dut.core.ifu.ITLBMissF | dut.core.TrapM | probe_pahit;
   always @(posedge clk) begin
     if (~reset & ($time >= probe_t0) & ($time <= probe_t1) & (probe_all | probe_interesting)) begin
@@ -38,7 +40,7 @@
         dut.core.lsu.bus.dcache.dcache.Hit, dut.core.lsu.bus.dcache.dcache.CacheEn, dut.core.lsu.bus.dcache.dcache.Stall,
         dut.core.lsu.bus.dcache.dcache.SetDirty, dut.core.lsu.bus.dcache.dcache.SetValid,
         dut.core.lsu.bus.dcache.dcache.SelAdrTag, dut.core.lsu.bus.dcache.dcache.SelAdrData,
-        dut.core.lsu.bus.dcache.dcache.CacheSetTag, dut.core.lsu.bus.dcache.dcache.CacheSetData,
+        dut.core.lsu.bus.dcache.dcache.CacheSetTag, dut.core.lsu.bus.dcache.dcache.DataSet,
         dut.core.lsu.DCacheStallM, dut.core.lsu.LSUBusStallM, dut.core.lsu.LSUFlushW,
         dut.core.lsu.bus.dcache.ahbcacheinterface.AHBBuscachefsm.CurrState, dut.core.lsu.LSUHTRANS, dut.core.lsu.LSUHADDR, dut.core.lsu.LSUHREADY,
         dut.core.lsu.ReadDataM);

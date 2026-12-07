@@ -65,6 +65,7 @@ module align import cvw::*; #(parameter cvw_t P) (
   logic [$clog2(LLENINBYTES)-1:0]              AccessByteOffsetM;
   logic [$clog2(LLENINBYTES)+2:0]              ShiftAmount;
   logic                                        PotentialSpillM;
+  logic [4:1]                                  LastSlotM;
   logic [P.LLEN*3-1:0]                         LSUWriteDataShiftedExtM;
 
   /* verilator lint_off WIDTHEXPAND */
@@ -82,6 +83,12 @@ module align import cvw::*; #(parameter cvw_t P) (
   // 1) operation size
   // 2) offset
   // 3) access location within the cacheline
+
+  for (genvar k = 1; k <= 4; k++) begin : lastslot
+    if (LLENINBYTES >= 2**k && OFFSET_BIT_POS > k)
+      assign LastSlotM[k] = &IEUAdrM[OFFSET_BIT_POS-1:k];
+    else assign LastSlotM[k] = 1'b0;
+  end
 
   // compute misalignment
   always_comb begin
@@ -102,12 +109,12 @@ module align import cvw::*; #(parameter cvw_t P) (
     // An access can spill only if it starts in the last naturally aligned slot of its size in the cache line
     case (Funct3M & {FpLoadStoreM, 2'b11})
       3'b000: PotentialSpillM = 1'b0; // byte access
-      3'b001: PotentialSpillM = IEUAdrM[OFFSET_BIT_POS-1:1] == '1; // half access
-      3'b010: PotentialSpillM = IEUAdrM[OFFSET_BIT_POS-1:2] == '1; // word access
-      3'b011: PotentialSpillM = IEUAdrM[OFFSET_BIT_POS-1:3] == '1; // double access
+      3'b001: PotentialSpillM = LastSlotM[1]; // half access
+      3'b010: PotentialSpillM = LastSlotM[2]; // word access
+      3'b011: PotentialSpillM = LastSlotM[3]; // double access
       // coverage off
       // RV64GC doesn't support Q
-      3'b100: PotentialSpillM = IEUAdrM[OFFSET_BIT_POS-1:4] == '1; // quad access
+      3'b100: PotentialSpillM = LastSlotM[4]; // quad access
       // coverage on
       default: PotentialSpillM = 1'b0;
     endcase

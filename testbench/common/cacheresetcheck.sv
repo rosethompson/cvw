@@ -22,6 +22,10 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
 
   localparam int ISETS = (P.ICACHE_WAYSIZEINBYTES * 8) / P.ICACHE_LINELENINBITS;
   localparam int DSETS = (P.DCACHE_WAYSIZEINBYTES * 8) / P.DCACHE_LINELENINBITS;
+  localparam int INUMBANKS = P.ICACHE_SUPPORTED && P.ZCA_SUPPORTED && P.ICACHE_LINELENINBITS > P.AHBW ? 2 : 1;
+  localparam int DNUMBANKS = P.DCACHE_SUPPORTED && P.ZICCLSM_SUPPORTED ? 2 : 1;
+  localparam int IDATA_DEPTH = P.BUS_SUPPORTED && P.ICACHE_SUPPORTED ? ISETS * (P.ICACHE_LINELENINBITS/P.AHBW/INUMBANKS) : 0;
+  localparam int DDATA_DEPTH = P.BUS_SUPPORTED && P.DCACHE_SUPPORTED ? DSETS * (P.DCACHE_LINELENINBITS/P.LLEN/DNUMBANKS) : 0;
   logic resetD, ResetFallingEdge, TrackSweep;
   logic SeenMemReset;
 
@@ -40,25 +44,51 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
           else $fatal(1, "cacheresetcheck: system reset deasserted without observing MemReset");
   end
 
-  if (P.BUS_SUPPORTED & P.ICACHE_SUPPORTED & P.DCACHE_SUPPORTED & !P.USE_SRAM & (ISETS < DSETS)) begin : staggeredcheck
-    logic SawInstrDoneFirst;
+  if (P.BUS_SUPPORTED && P.ICACHE_SUPPORTED && P.DCACHE_SUPPORTED && !P.USE_SRAM && IDATA_DEPTH != DDATA_DEPTH) begin : staggeredcheck
+    localparam bit InstrFirst = IDATA_DEPTH < DDATA_DEPTH;
+    logic SawExpectedFirst, FirstDone, LastDone, FirstWaiting, FirstBusIdle;
+    assign FirstDone = InstrFirst ? dut.InstrMemResetDone : dut.DataMemResetDone;
+    assign LastDone = InstrFirst ? dut.DataMemResetDone : dut.InstrMemResetDone;
+    assign FirstWaiting = InstrFirst ? (dut.core.ifu.bus.icache.icache.cachefsm.CurrState.name() == "STATE_RESET_WAIT") :
+                                       (dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState.name() == "STATE_RESET_WAIT");
+    assign FirstBusIdle = InstrFirst ? (dut.core.ifu.bus.icache.icache.CacheBusRW == 2'b00) :
+                                       (dut.core.lsu.bus.dcache.dcache.CacheBusRW == 2'b00);
     always @(posedge clk) begin
-      if (MemReset) SawInstrDoneFirst <= 1'b0;
-      else if (SeenMemReset && dut.InstrMemResetDone && !dut.DataMemResetDone) begin
-        SawInstrDoneFirst <= 1'b1;
-        assert (reset && dut.core.ifu.bus.icache.icache.cachefsm.CurrState.name() == "STATE_RESET_WAIT" &&
-                dut.core.ifu.bus.icache.icache.CacheBusRW == 2'b00)
-          else $fatal(1, "cacheresetcheck: I$ did not wait for D$ with system reset asserted and no bus request");
+      if (MemReset) SawExpectedFirst <= 1'b0;
+      else if (SeenMemReset) begin
+        assert (!LastDone || FirstDone)
+          else $fatal(1, "cacheresetcheck: deeper cache finished reset first");
+        if (FirstDone && !LastDone) begin
+          SawExpectedFirst <= 1'b1;
+          assert (reset && FirstWaiting && FirstBusIdle)
+            else $fatal(1, "cacheresetcheck: shallower cache did not wait in reset with no bus request");
+        end
       end
       if (ResetFallingEdge)
-        assert (SawInstrDoneFirst && dut.InstrMemResetDone && dut.DataMemResetDone)
+        assert (SawExpectedFirst && FirstDone && LastDone)
           else $fatal(1, "cacheresetcheck: missing staggered I$/D$ completion before reset release");
     end
   end
 
+  if (P.BUS_SUPPORTED && P.DCACHE_SUPPORTED && P.ZICBOZ_SUPPORTED) begin : zerosweepcheck
+    logic ZeroSweep, DCacheFlushStage, ZeroRowFlag;
+    logic [P.PA_BITS-1:0] ZeroTargetAdr;
+    logic [P.DCACHE_NUMWAYS-1:0] ZeroTargetWay;
+    assign ZeroSweep = dut.core.lsu.bus.dcache.dcache.cachefsm.CurrState.name() == "STATE_ZERO";
+    assign DCacheFlushStage = dut.core.lsu.bus.dcache.dcache.FlushStage;
+    assign ZeroRowFlag = dut.core.lsu.bus.dcache.dcache.ZeroRowFlag;
+    assign ZeroTargetAdr = dut.core.lsu.bus.dcache.dcache.PAdr;
+    assign ZeroTargetWay = dut.core.lsu.bus.dcache.dcache.ActiveWay;
+
+    assert property (@(posedge clk) disable iff (reset || MemReset) ZeroSweep |-> !DCacheFlushStage)
+      else $fatal(1, "cbo.zero sweep received a non-reset flush");
+    assert property (@(posedge clk) disable iff (reset || MemReset)
+                     (ZeroSweep && !ZeroRowFlag) |=> (ZeroSweep && $stable(ZeroTargetAdr) && $stable(ZeroTargetWay)))
+      else $fatal(1, "cbo.zero sweep exited early or changed its target");
+  end
+
   if (P.BUS_SUPPORTED & P.ICACHE_SUPPORTED & !P.USE_SRAM) begin : icachecheck
     localparam int NUMSETS = ISETS;
-    localparam int NUMSRAM = P.ICACHE_LINELENINBITS / P.CACHE_SRAMLEN;
 
     for (genvar w = 0; w < P.ICACHE_NUMWAYS; w++) begin : way
       cacheresetwritecheck #(.NUMSETS(NUMSETS)) tagwrites (
@@ -77,20 +107,19 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
         end
       end
 
-      for (genvar wd = 0; wd < NUMSRAM; wd++) begin : sramword
-        cacheresetwritecheck #(.NUMSETS(NUMSETS)) datawrites (
+      for (genvar b = 0; b < INUMBANKS; b++) begin : bank
+        cacheresetwritecheck #(.NUMSETS(IDATA_DEPTH)) datawrites (
           .clk, .MemReset, .TrackSweep, .ResetFallingEdge,
-          .ce(dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.ce),
-          .we(dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.we),
-          .addr(dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.addr),
+          .ce(dut.core.ifu.bus.icache.icache.CacheWays[w].bank[b].bankram.CacheDataMem.ce),
+          .we(dut.core.ifu.bus.icache.icache.CacheWays[w].bank[b].bankram.CacheDataMem.we),
+          .addr(dut.core.ifu.bus.icache.icache.CacheWays[w].bank[b].bankram.CacheDataMem.addr),
           .bwe(1'b1));
 
         always @(posedge clk) begin
           if (ResetFallingEdge) begin
-            for (int s = 0; s < NUMSETS; s++)
-              assert (dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.ram.RAM[s] == '0)
-                else $fatal(1, "cacheresetcheck: I$ way %0d word %0d set %0d data RAM not zero after reset (%h)",
-                            w, wd, s, dut.core.ifu.bus.icache.icache.CacheWays[w].word[wd].wordram.CacheDataMem.ram.RAM[s]);
+            for (int s = 0; s < IDATA_DEPTH; s++)
+              assert (dut.core.ifu.bus.icache.icache.CacheWays[w].bank[b].bankram.CacheDataMem.ram.RAM[s] == '0)
+                else $fatal(1, "cacheresetcheck: I$ way %0d bank %0d address %0d data RAM not zero after reset", w, b, s);
           end
         end
       end
@@ -99,8 +128,7 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
 
   if (P.BUS_SUPPORTED & P.DCACHE_SUPPORTED & !P.USE_SRAM) begin : dcachecheck
     localparam int NUMSETS   = DSETS;
-    localparam int NUMSRAM   = P.DCACHE_LINELENINBITS / P.CACHE_SRAMLEN;
-    localparam int BYTELANES = (P.CACHE_SRAMLEN+7) / 8;
+    localparam int BYTELANES = P.LLEN / 8;
 
     for (genvar w = 0; w < P.DCACHE_NUMWAYS; w++) begin : way
       cacheresetwritecheck #(.NUMSETS(NUMSETS)) tagwrites (
@@ -119,20 +147,19 @@ module cacheresetcheck import cvw::*; #(parameter cvw_t P) (
         end
       end
 
-      for (genvar wd = 0; wd < NUMSRAM; wd++) begin : sramword
-        cacheresetwritecheck #(.NUMSETS(NUMSETS), .LANES(BYTELANES)) datawrites (
+      for (genvar b = 0; b < DNUMBANKS; b++) begin : bank
+        cacheresetwritecheck #(.NUMSETS(DDATA_DEPTH), .LANES(BYTELANES)) datawrites (
           .clk, .MemReset, .TrackSweep, .ResetFallingEdge,
-          .ce(dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.ce),
-          .we(dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.we),
-          .addr(dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.addr),
-          .bwe(dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.bwe));
+          .ce(dut.core.lsu.bus.dcache.dcache.CacheWays[w].bank[b].bankram.CacheDataMem.ce),
+          .we(dut.core.lsu.bus.dcache.dcache.CacheWays[w].bank[b].bankram.CacheDataMem.we),
+          .addr(dut.core.lsu.bus.dcache.dcache.CacheWays[w].bank[b].bankram.CacheDataMem.addr),
+          .bwe(dut.core.lsu.bus.dcache.dcache.CacheWays[w].bank[b].bankram.CacheDataMem.bwe));
 
         always @(posedge clk) begin
           if (ResetFallingEdge) begin
-            for (int s = 0; s < NUMSETS; s++)
-              assert (dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.ram.RAM[s] == '0)
-                else $fatal(1, "cacheresetcheck: D$ way %0d word %0d set %0d data RAM not zero after reset (%h)",
-                            w, wd, s, dut.core.lsu.bus.dcache.dcache.CacheWays[w].word[wd].wordram.CacheDataMem.ram.RAM[s]);
+            for (int s = 0; s < DDATA_DEPTH; s++)
+              assert (dut.core.lsu.bus.dcache.dcache.CacheWays[w].bank[b].bankram.CacheDataMem.ram.RAM[s] == '0)
+                else $fatal(1, "cacheresetcheck: D$ way %0d bank %0d address %0d data RAM not zero after reset", w, b, s);
           end
         end
       end

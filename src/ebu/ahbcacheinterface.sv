@@ -22,7 +22,9 @@ module ahbcacheinterface import cvw::*; #(
   parameter AHBWLOGBWPL,   // Log2 of ^
   parameter LINELEN,       // Number of bits in cacheline
   parameter LLENPOVERAHBW, // Number of AHB beats in an LLEN word. AHBW cannot be larger than LLEN. (implementation limitation)
-  parameter READ_ONLY_CACHE
+  parameter READ_ONLY_CACHE,
+  parameter NUMBANKS,
+  parameter BANK_WIDTH
 )(
   input  logic                   HCLK, HRESETn,
   // bus interface controls
@@ -44,8 +46,12 @@ module ahbcacheinterface import cvw::*; #(
   input  logic                   Cacheable,              // Memory operation is cacheable
   input  logic [1:0]             CacheBusRW,             // Cache bus operation, 01: writeback, 10: fetch
   output logic                   CacheBusAck,            // Handshake to $ indicating bus transaction completed
-  output logic [LINELEN-1:0]     FetchBuffer,            // Register to hold beats of cache line as they arrive from bus
+  output logic [NUMBANKS*BANK_WIDTH-1:0] FetchBuffer,    // Demand word(s) from a refill or uncached read
   output logic [AHBWLOGBWPL-1:0] BeatCount,              // Beat position within the cache line in the Address Phase
+  output logic [AHBWLOGBWPL-1:0] BeatCountDelayed,
+  output logic                   BusCaptureEn,
+  output logic                   BusWritebackHold,
+  output logic                   CacheWritebackDataPhase,
   output logic                   SelBusBeat,             // Tells the cache to select the word from ReadData or WriteData from BeatCount rather than PAdr
 
   // uncached interface
@@ -63,20 +69,41 @@ module ahbcacheinterface import cvw::*; #(
   output logic                   BusCommitted);          // Bus is busy with an in flight memory operation and it is not safe to take an interrupt
 
   localparam              BeatCountThreshold = BEATSPERLINE - 1;      // Largest beat index
+  localparam              OFFSETLEN = $clog2(LINELEN / 8);
+  localparam              BANK_OFFSET_BITS = $clog2(BANK_WIDTH / 8);
+  localparam              WORDS_PER_LINE = LINELEN / BANK_WIDTH;
+  localparam              WORD_IDX_BITS = (WORDS_PER_LINE > 1) ? $clog2(WORDS_PER_LINE) : 1;
+  localparam              SUBBEAT_BITS = (!READ_ONLY_CACHE && LLENPOVERAHBW > 1) ? $clog2(LLENPOVERAHBW) : 0;
   logic [P.PA_BITS-1:0]   LocalHADDR;                                 // Address after selecting between cached and uncached operation
-  logic [AHBWLOGBWPL-1:0] BeatCountDelayed;                           // Beat within the cache line in the second (Data) cache stage
   logic                   CaptureEn;                                  // Enable updating the Fetch buffer with valid data from HRDATA
-  logic [P.AHBW-1:0]      PreHWDATA;                                  // AHB Address phase write data
   logic [P.PA_BITS-1:0]   PAdrZero;
+  logic [WORD_IDX_BITS-1:0] DemandWordIdx, BeatWordIdx;
+  logic                   UncachedCapture;
 
-  genvar                  index;
-
-  // fetch buffer is made of BEATSPERLINE flip-flops
-  for (index = 0; index < BEATSPERLINE; index++) begin : fetchbufferbeat
-    logic [BEATSPERLINE-1:0] CaptureBeat;
-    assign CaptureBeat[index] = CaptureEn & (index == BeatCountDelayed);
-    flopen #(P.AHBW) fb(.clk(HCLK), .en(CaptureBeat[index]), .d(HRDATA),
-      .q(FetchBuffer[(index+1)*P.AHBW-1:index*P.AHBW]));
+  if (WORDS_PER_LINE > 1) begin
+    assign DemandWordIdx = PAdr[OFFSETLEN-1:BANK_OFFSET_BITS];
+    assign BeatWordIdx = BeatCountDelayed[AHBWLOGBWPL-1:SUBBEAT_BITS];
+  end else begin
+    assign DemandWordIdx = '0;
+    assign BeatWordIdx = '0;
+  end
+  assign UncachedCapture = CaptureEn & ~BusCaptureEn;
+  for (genvar s = 0; s < BANK_WIDTH/P.AHBW; s++) begin : fetchbufferbeat
+    logic SubBeatMatch, CaptureLo;
+    logic [P.AHBW-1:0] FetchLo;
+    if (SUBBEAT_BITS > 0) assign SubBeatMatch = BeatCountDelayed[SUBBEAT_BITS-1:0] == SUBBEAT_BITS'(s);
+    else                  assign SubBeatMatch = 1'b1;
+    assign CaptureLo = (UncachedCapture & (s == 0)) | (BusCaptureEn & (BeatWordIdx == DemandWordIdx) & SubBeatMatch);
+    flopen #(P.AHBW) fb_lo(.clk(HCLK), .en(CaptureLo), .d(HRDATA), .q(FetchLo));
+    assign FetchBuffer[s*P.AHBW+:P.AHBW] = FetchLo;
+    if (NUMBANKS == 2) begin : upper
+      logic CaptureHi;
+      logic [P.AHBW-1:0] FetchHi;
+      assign CaptureHi = BusCaptureEn & (DemandWordIdx != WORD_IDX_BITS'(WORDS_PER_LINE-1)) &
+                         (BeatWordIdx == (DemandWordIdx + 1'b1)) & SubBeatMatch;
+      flopen #(P.AHBW) fb_hi(.clk(HCLK), .en(CaptureHi), .d(HRDATA), .q(FetchHi));
+      assign FetchBuffer[BANK_WIDTH+s*P.AHBW+:P.AHBW] = FetchHi;
+    end
   end
 
   assign PAdrZero = BusCMOZero ? {PAdr[P.PA_BITS-1:$clog2(LINELEN/8)], {$clog2(LINELEN/8){1'b0}}} : PAdr;
@@ -85,25 +112,18 @@ module ahbcacheinterface import cvw::*; #(
 
   mux2 #(3) sizemux(.d0(Size), .d1(P.AHBW == 32 ? 3'b010 : 3'b011), .s(Cacheable | BusCMOZero), .y(HSIZE));
 
-  // When AHBW is less than LLEN need extra muxes to select the subword from cache's read data.
-  logic [P.AHBW-1:0] CacheReadDataWordAHB;
-  if (LLENPOVERAHBW > 1) begin
-    logic [P.AHBW-1:0] AHBWordSets [(LLENPOVERAHBW)-1:0];
-    genvar             index;
-    for (index = 0; index < LLENPOVERAHBW; index++) begin : readdatalinesetsmux
-      assign AHBWordSets[index] = CacheReadDataWordM[(index*P.AHBW)+P.AHBW-1: (index*P.AHBW)];
-    end
-    assign CacheReadDataWordAHB = AHBWordSets[BeatCount[$clog2(LLENPOVERAHBW)-1:0]];
-  end else assign CacheReadDataWordAHB = CacheReadDataWordM[P.AHBW-1:0];
-
-  mux2 #(P.AHBW) HWDATAMux(.d0(CacheReadDataWordAHB), .d1(WriteDataM[P.AHBW-1:0]),
-    .s(~(CacheableOrFlushCacheM)), .y(PreHWDATA));
-  flopen #(P.AHBW) wdreg(HCLK, HREADY, PreHWDATA, HWDATA); // delay HWDATA by 1 cycle per spec
-
   if (READ_ONLY_CACHE) begin
+    assign HWDATA = '0;
     assign HWSTRB = '0;
   end else begin // compute byte mask for AHB transaction based on size and address.  AHBW may be different than LLEN
     logic [P.AHBW/8-1:0] BusByteMaskM; // Byte enables within a word. For cache request all 1s
+    logic [P.AHBW-1:0] CacheReadDataWordAHB, UncachedHWDATA;
+
+    if (SUBBEAT_BITS > 0)
+      assign CacheReadDataWordAHB = CacheReadDataWordM[BeatCountDelayed[SUBBEAT_BITS-1:0]*P.AHBW+:P.AHBW];
+    else assign CacheReadDataWordAHB = CacheReadDataWordM[P.AHBW-1:0];
+    flopen #(P.AHBW) wdreg(.clk(HCLK), .en(HREADY), .d(WriteDataM[P.AHBW-1:0]), .q(UncachedHWDATA));
+    assign HWDATA = CacheWritebackDataPhase ? CacheReadDataWordAHB : UncachedHWDATA;
 
     swbytemask #(P.AHBW) busswbytemask(.Size(HSIZE), .Adr(HADDR[$clog2(P.AHBW/8)-1:0]), .ByteMask(BusByteMaskM), .ByteMaskExtended());
     flopen #(P.AHBW/8) HWSTRBReg(HCLK, HREADY, BusByteMaskM[P.AHBW/8-1:0], HWSTRB);
@@ -111,6 +131,7 @@ module ahbcacheinterface import cvw::*; #(
 
   buscachefsm #(BeatCountThreshold, AHBWLOGBWPL, READ_ONLY_CACHE, P.BURST_EN) AHBBuscachefsm(
     .HCLK, .HRESETn, .Flush, .BusRW, .BusAtomic, .Stall, .BusCommitted, .BusStall, .CaptureEn, .SelBusBeat,
+    .BusCaptureEn, .BusWritebackHold, .CacheWritebackDataPhase,
     .CacheBusRW, .BusCMOZero, .CacheBusAck, .BeatCount, .BeatCountDelayed,
     .HREADY, .HTRANS, .HWRITE, .HBURST);
 endmodule

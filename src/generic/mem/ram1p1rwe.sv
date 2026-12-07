@@ -32,7 +32,17 @@ module ram1p1rwe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 44
   //////////////////////////////////////////////////////////////////////////////
   // TRUE SRAM macro
   //////////////////////////////////////////////////////////////////////////////
-  if ((USE_SRAM == 1) & (WIDTH == 128) & (DEPTH == 64)) begin // Cache data subarray
+  if ((USE_SRAM == 1) && ((WIDTH == 64 && (DEPTH == 256 || DEPTH == 512)) || (WIDTH == 32 && DEPTH == 512))) begin : cachebank
+    logic MacroCEB, MacroWEB;
+    assign MacroCEB = ~ce;
+    assign MacroWEB = ~we;
+    if (DEPTH == 256)
+      ram1p1rwbe_256x64 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    else if (WIDTH == 64)
+      ram1p1rwbe_512x64 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    else
+      ram1p1rwbe_512x32 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+  end else if ((USE_SRAM == 1) & (WIDTH == 128) & (DEPTH == 64)) begin // Legacy 64x128 mapping
     // 64 x 128-bit SRAM
     ram1p1rwbe_64x128 sram1A (.CLK(clk), .CEB(~ce), .WEB(~we),
       .A(addr), .D(din),

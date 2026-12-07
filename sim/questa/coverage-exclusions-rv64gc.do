@@ -104,18 +104,14 @@ coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLin
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache AnyUpdateHit"] 2
 # output signal logic
 # Dirty, flush and writeback controls.  The read-only I$ never writes (CacheRW[0] = 0), has no CMOs, never has a
-# dirty line and never enters STATE_WRITEBACK, STATE_FLUSH or STATE_FLUSH_WRITEBACK.  The rows listed are the ones
+# dirty line and never enters STATE_WRITEBACK, STATE_ZERO, STATE_FLUSH or STATE_FLUSH_WRITEBACK.  The rows listed are the ones
 # that need one of those; the other rows of each expression are hit.
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "assign SetDirty ="] 1 2 4 5 6 8
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "assign ClearDirty ="] 4-8
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "assign SelVictim ="] 2-8 10
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "assign SelWriteback ="] 2-8 10
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "assign FlushWayCntEn ="] 2 3 4 6 7 8
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache CacheBusW"] 1-4 6 8 9 10 12
 # CacheRWF[0]_1 and STATE_WRITEBACK_1 remain unreachable. The re-read and invalidate-wait
 # terms do not mask either row in its target state. resetDelay_1 is reachable.
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache SelAdrCauses"] 4 12
-coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache SelAdrTag"] 12
 # CacheBusRW[1] (bimodal): LineDirty_1 and STATE_WRITEBACK_1.  Excluding one row of a bimodal pair leaves the
 # other row independent, so LineDirty_0 and STATE_WRITEBACK_0 still count.
 coverage exclude -scope /core/ifu/bus/icache/icache/cachefsm -fecexprrow [GetLineNum ${SRC}/cache/cachefsm.sv "exclusion-tag: icache CacheBusRCauses"] 2 12
@@ -132,11 +128,6 @@ set numcacheways 4
 for {set i 0} {$i < $numcacheways} {incr i} {
     # rows 2-4 need SetDirty = 1 (row 1, SetDirty_0, is hit)
     coverage exclude -scope /core/ifu/bus/icache/icache/CacheWays[$i] -fecexprrow [GetLineNum ${SRC}/cache/cacheway.sv "exclusion-tag: icache SetDirtyWay"] 2-4
-    coverage exclude -scope /core/ifu/bus/icache/icache/CacheWays[$i] -fecexprrow [GetLineNum ${SRC}/cache/cacheway.sv "exclusion-tag: icache SelectedWriteWordEn"] 4 6
-    # below: flushD can't go high during an icache write b/c of pipeline stall
-    coverage exclude -scope /core/ifu/bus/icache/icache/CacheWays[$i] -fecexprrow [GetLineNum ${SRC}/cache/cacheway.sv "exclusion-tag: cache SetValidEN"] 4
-    # and the I$ never clears valid bits (no CMOs): ClearValidWay_1 and both FlushStage rows need ClearValidWay = 1
-    coverage exclude -scope /core/ifu/bus/icache/icache/CacheWays[$i] -fecexprrow [GetLineNum ${SRC}/cache/cacheway.sv "exclusion-tag: cache ClearValidEN"] 2-4
     # No CMO to clear valid bits of I$
     coverage exclude -scope /core/ifu/bus/icache/icache/CacheWays[$i] -fecexprrow [GetLineNum ${SRC}/cache/cacheway.sv "// exclusion-tag: icache ClearValidWay"] 2-4
     # No dirty ways in read-only I$
@@ -212,12 +203,6 @@ coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/AHBBuscachefsm -f
 coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/AHBBuscachefsm -feccondrow [GetLineNum ${SRC}/ebu/buscachefsm.sv "exclusion-tag: buscachefsm HREADY0"] 1
 
 ## D$ Exclusions.
-
-# D$ cachefsm L123 (|CMOpM & ~CMOWriteback) condition, CMOWriteback_1 (feccondrow 4): priority-masked.
-# The higher-priority L122 else-if ((AnyMiss | CMOWriteback) & ~READ_ONLY_CACHE) fires first whenever
-# CMOWriteback=1 (D$ READ_ONLY_CACHE=0), so L123 is only ever evaluated with CMOWriteback=0 and
-# CMOWriteback_1 is unreachable.
-coverage exclude -scope /core/lsu/bus/dcache/dcache/cachefsm -feccondrow [GetLineNum ${SRC}/cache/cachefsm.sv "any CMO without dirty writeback"] 4
 
 # D$ cachefsm L195 CacheBusRW[0] CacheCMOpM[1]/[2] terms (FEC rows 13-16): the writeback-CMO term
 # (STATE_WRITEBACK & (CMOpM[1]|CMOpM[2]) & ~CacheBusAck) is logically subsumed by the earlier OR term
@@ -503,9 +488,6 @@ coverage exclude -scope /core/lsu/bus/dcache/ahbcacheinterface/AHBBuscachefsm -f
 set line [GetLineNum ${SRC}/ebu/buscachefsm.sv "FinalBeatCount & ~\|CacheBusRW\\)  NextState = ADR_PHASE"]
 coverage exclude -scope /core/lsu/bus/dcache/ahbcacheinterface/AHBBuscachefsm -feccondrow $line 1 3 5
 
-# D$ AHBBuscachefsm BeatCountReg/BeatCountDelayedReg reset (~HRESETn | BeatCntReset) HRESETn_0: a reset
-# coincident with an in-flight beat never happens for the D$. Questa reports the identical reset inputs as one expression.
-coverage exclude -scope /core/lsu/bus/dcache/ahbcacheinterface/AHBBuscachefsm -fecexprrow [GetLineNum ${SRC}/ebu/buscachefsm.sv "BeatCountReg\\("] 1
 
 # D$ AHBBuscachefsm BeatCntEn (NextState==ADR_PHASE)_0: a pending cached request with HREADY forces
 # NextState to a cache state (priority-masked).
@@ -622,19 +604,3 @@ coverage exclude -scope /core/priv/priv/csr/csrs/csrs -fecexprrow [GetLineNum ${
 
 # mode != m_mode and TVM = 1 causes a trap, causing CSRSWriteM to go low
 coverage exclude -scope /core/priv/priv/csr/csrs/csrs -fecexprrow [GetLineNum ${SRC}/privileged/csrs.sv "assign WriteSATPM"] 5 8
-
-####################
-# EBU
-####################
-
-####################
-# IFU
-####################
-
-# I$ fetchbuffer CaptureBeat: CaptureEn_0 is unreachable for beats 1..7.  In the read-only I$ with HREADY
-# always 1, CaptureEn is high on every beat of a CACHE_FETCH, so it is never 0 at a matching delayed beat
-# (the D$ reaches CaptureEn=0 via writeback beats, which the I$ never does).  Beat 0 is covered (idle/reset).
-set fbline [GetLineNum ${SRC}/ebu/ahbcacheinterface.sv "index == BeatCountDelayed"]
-for {set i 1} {$i < 8} {incr i} {
-    coverage exclude -scope /core/ifu/bus/icache/ahbcacheinterface/fetchbufferbeat[$i] -fecexprrow $fbline 1
-}
