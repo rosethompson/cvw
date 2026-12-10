@@ -19,9 +19,9 @@ module ram1p1rwbe_64x46(
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [127:0]  D,
-  input  logic [127:0]  BWEB,
-  output logic [127:0]  Q
+  input  logic [46-1:0]  D,
+  input  logic [46-1:0]  BWEB,
+  output logic [46-1:0]  Q
 );
 
   // replace "generic64x46RAM" with "TS1N..64X46.." module from your memory vendor

@@ -19,9 +19,9 @@ module ram1p1rwbe_512x24(
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [127:0]  D,
-  input  logic [127:0]  BWEB,
-  output logic [127:0]  Q
+  input  logic [24-1:0]  D,
+  input  logic [24-1:0]  BWEB,
+  output logic [24-1:0]  Q
 );
 
   // replace "generic512x24RAM" with "TS1N..512X24.." module from your memory vendor

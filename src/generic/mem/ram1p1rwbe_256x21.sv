@@ -19,9 +19,9 @@ module ram1p1rwbe_256x21(
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [127:0]  D,
-  input  logic [127:0]  BWEB,
-  output logic [127:0]  Q
+  input  logic [21-1:0]  D,
+  input  logic [21-1:0]  BWEB,
+  output logic [21-1:0]  Q
 );
 
   // replace "generic256x21RAM" with "TS1N..256X21.." module from your memory vendor

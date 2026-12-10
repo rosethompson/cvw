@@ -18,10 +18,10 @@ module ram1p1rwbe_1024x21(
   input  logic          CLK,
   input  logic          CEB,
   input  logic          WEB,
-  input  logic [5:0]    A,
-  input  logic [127:0]  D,
-  input  logic [127:0]  BWEB,
-  output logic [127:0]  Q
+  input  logic [9]    A,
+  input  logic [20:0]  D,
+  input  logic [20:0]  BWEB,
+  output logic [20:0]  Q
 );
 
   // replace "generic1024x21RAM" with "TS1N..1024X21.." module from your memory vendor

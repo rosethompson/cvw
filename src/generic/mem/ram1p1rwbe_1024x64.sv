@@ -19,9 +19,9 @@ module ram1p1rwbe_1024x64(
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [127:0]  D,
-  input  logic [127:0]  BWEB,
-  output logic [127:0]  Q
+  input  logic [63:0]  D,
+  input  logic [63:0]  BWEB,
+  output logic [63:0]  Q
 );
 
   // replace "generic1024x64RAM" with "TS1N..1024X64.." module from your memory vendor

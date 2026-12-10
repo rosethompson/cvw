@@ -19,9 +19,9 @@ module ram1p1rwbe_1024x43(
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [127:0]  D,
-  input  logic [127:0]  BWEB,
-  output logic [127:0]  Q
+  input  logic [42:0]  D,
+  input  logic [42:0]  BWEB,
+  output logic [42:0]  Q
 );
 
   // replace "generic1024x43RAM" with "TS1N..1024X43.." module from your memory vendor
