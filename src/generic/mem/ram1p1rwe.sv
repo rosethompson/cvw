@@ -32,57 +32,70 @@ module ram1p1rwe import cvw::*; #(parameter USE_SRAM = 0, DEPTH = 64, WIDTH = 44
   //////////////////////////////////////////////////////////////////////////////
   // TRUE SRAM macro
   //////////////////////////////////////////////////////////////////////////////
-  if ((USE_SRAM == 1) && ((WIDTH == 64 && (DEPTH == 256 || DEPTH == 512)) || (WIDTH == 32 && DEPTH == 512))) begin : cachebank
+  if (USE_SRAM == 1) begin : ram
     logic MacroCEB, MacroWEB;
     assign MacroCEB = ~ce;
     assign MacroWEB = ~we;
-    if (DEPTH == 256)
-      ram1p1rwbe_256x64 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
-    else if (WIDTH == 64)
-      ram1p1rwbe_512x64 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
-    else
-      ram1p1rwbe_512x32 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
-  end else if ((USE_SRAM == 1) & (WIDTH == 128) & (DEPTH == 64)) begin // Legacy 64x128 mapping
-    // 64 x 128-bit SRAM
-    ram1p1rwbe_64x128 sram1A (.CLK(clk), .CEB(~ce), .WEB(~we),
-      .A(addr), .D(din),
-      .BWEB('0), .Q(dout));
+    if (WIDTH == 64) begin
+      if      (DEPTH == 256)  ram1p1rwbe_256x64  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x64  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x64 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 2048) ram1p1rwbe_2048x64 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 32) begin
+      if (DEPTH == 512)       ram1p1rwbe_512x32  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 128) begin
+      if (DEPTH == 64)        ram1p1rwbe_64x128  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 46) begin
+      if (DEPTH == 64)        ram1p1rwbe_64x46   sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 128)  ram1p1rwbe_128x46  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 256)  ram1p1rwbe_256x46  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x46  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x46 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 45) begin
+      if (DEPTH == 64)        ram1p1rwbe_64x45   sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 128)  ram1p1rwbe_128x45  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 256)  ram1p1rwbe_256x45  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x45  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x45 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 44) begin
+      if (DEPTH == 64)        ram1p1rwbe_64x44   sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 128)  ram1p1rwbe_128x44  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 256)  ram1p1rwbe_256x44  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x44  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x44 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 43) begin
+      if (DEPTH == 64)        ram1p1rwbe_64x43   sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 128)  ram1p1rwbe_128x43  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 256)  ram1p1rwbe_256x43  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x43  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x43 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
 
-  end else if ((USE_SRAM == 1) & (WIDTH == 44) & (DEPTH == 64)) begin // RV64 cache tag
-    // 64 x 44-bit SRAM
-    ram1p1rwbe_64x44 sram1B (.CLK(clk), .CEB(~ce), .WEB(~we),
-      .A(addr), .D(din),
-      .BWEB('0), .Q(dout));
+    end else if (WIDTH == 24) begin
+      if      (DEPTH == 64)   ram1p1rwbe_64x24   sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 128)  ram1p1rwbe_128x24  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 256)  ram1p1rwbe_256x24  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x24  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x24 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 23) begin
+      if      (DEPTH == 64)   ram1p1rwbe_64x23   sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 128)  ram1p1rwbe_128x23  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 256)  ram1p1rwbe_256x23  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x23  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x23 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 22) begin
+      if      (DEPTH == 64)   ram1p1rwbe_64x22   sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 128)  ram1p1rwbe_128x22  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 256)  ram1p1rwbe_256x22  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x22  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x22 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end else if (WIDTH == 21) begin
+      if      (DEPTH == 64)   ram1p1rwbe_64x21   sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 128)  ram1p1rwbe_128x21  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 256)  ram1p1rwbe_256x21  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 512)  ram1p1rwbe_512x21  sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+      else if (DEPTH == 1024) ram1p1rwbe_1024x21 sramIP(.CLK(clk), .CEB(MacroCEB), .WEB(MacroWEB), .A(addr), .D(din), .BWEB('0), .Q(dout));
+    end
 
-  end else if ((USE_SRAM == 1) & (WIDTH == 22) & (DEPTH == 64)) begin // RV32 cache tag
-    // 64 x 22-bit SRAM
-    ram1p1rwbe_64x22 sram1 (.CLK(clk), .CEB(~ce), .WEB(~we),
-      .A(addr), .D(din),
-      .BWEB('0), .Q(dout));
-
-    //////////////////////////////////////////////////////////////////////////////
-    // READ first SRAM model
-    //////////////////////////////////////////////////////////////////////////////
-  end else if ((USE_SRAM == 1) & (WIDTH == 45) & (DEPTH == 64)) begin
-    logic ceb, web;
-    assign ceb = ~ce;
-    assign web = ~we;
-    ram1p1rwbe_64x45 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB('0), .Q(dout));
-  end else if ((USE_SRAM == 1) & (WIDTH == 46) & (DEPTH == 64)) begin
-    logic ceb, web;
-    assign ceb = ~ce;
-    assign web = ~we;
-    ram1p1rwbe_64x46 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB('0), .Q(dout));
-  end else if ((USE_SRAM == 1) & (WIDTH == 23) & (DEPTH == 64)) begin
-    logic ceb, web;
-    assign ceb = ~ce;
-    assign web = ~we;
-    ram1p1rwbe_64x23 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB('0), .Q(dout));
-  end else if ((USE_SRAM == 1) & (WIDTH == 24) & (DEPTH == 64)) begin
-    logic ceb, web;
-    assign ceb = ~ce;
-    assign web = ~we;
-    ram1p1rwbe_64x24 sramIP(.CLK(clk), .CEB(ceb), .WEB(web), .A(addr), .D(din), .BWEB('0), .Q(dout));
   end else begin : ram
     // Vivado is not implementing this as block ram for some reason.
     // The version with byte write enables correctly infers block ram.

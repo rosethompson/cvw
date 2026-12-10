@@ -1,6 +1,9 @@
 ///////////////////////////////////////////
 // ram1p1rwbe_64x24.sv
 //
+// Written:  James Stine james.stine@okstate.edu 28 January 2023
+// Modified: David Harris Rose Thompson
+//
 // Purpose: 64x24 single-port SRAM macro wrapper.
 //
 // A component of the CORE-V-WALLY configurable RISC-V project.
@@ -16,15 +19,13 @@ module ram1p1rwbe_64x24(
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [23:0]   D,
-  input  logic [23:0]   BWEB,
-  output logic [23:0]   Q
+  input  logic [127:0]  D,
+  input  logic [127:0]  BWEB,
+  output logic [127:0]  Q
 );
 
-  logic [45:0] Dfull, BWEBfull, Qfull;
-  assign Dfull = {22'b0, D};
-  assign BWEBfull = {22'b0, BWEB};
-  TS1N28HPCPSVTB64X46M4SW sramIP(.CLK, .CEB, .WEB, .A, .D(Dfull), .BWEB(BWEBfull), .Q(Qfull));
-  assign Q = Qfull[23:0];
+  // replace "generic64x24RAM" with "TS1N..64X24.." module from your memory vendor
+  // generic64x24RAM sramIP (.CLK, .CEB, .WEB, .A, .D, .BWEB, .Q);
+  TS1N28HPCPSVTB64X24M4SW sramIP(.CLK, .CEB, .WEB, .A, .D, .BWEB, .Q);
 
 endmodule

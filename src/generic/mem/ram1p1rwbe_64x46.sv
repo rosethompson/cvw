@@ -1,6 +1,9 @@
 ///////////////////////////////////////////
 // ram1p1rwbe_64x46.sv
 //
+// Written:  James Stine james.stine@okstate.edu 28 January 2023
+// Modified: David Harris Rose Thompson
+//
 // Purpose: 64x46 single-port SRAM macro wrapper.
 //
 // A component of the CORE-V-WALLY configurable RISC-V project.
@@ -16,11 +19,13 @@ module ram1p1rwbe_64x46(
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [45:0]   D,
-  input  logic [45:0]   BWEB,
-  output logic [45:0]   Q
+  input  logic [127:0]  D,
+  input  logic [127:0]  BWEB,
+  output logic [127:0]  Q
 );
 
+  // replace "generic64x46RAM" with "TS1N..64X46.." module from your memory vendor
+  // generic64x46RAM sramIP (.CLK, .CEB, .WEB, .A, .D, .BWEB, .Q);
   TS1N28HPCPSVTB64X46M4SW sramIP(.CLK, .CEB, .WEB, .A, .D, .BWEB, .Q);
 
 endmodule

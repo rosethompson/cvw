@@ -2,7 +2,7 @@
 // ram1p1rwbe_64x44.sv
 //
 // Written:  James Stine james.stine@okstate.edu 28 January 2023
-// Modified: David Harris
+// Modified: David Harris Rose Thompson
 //
 // Purpose: 64x44 single-port SRAM macro wrapper.
 //
@@ -19,9 +19,9 @@ module ram1p1rwbe_64x44(
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [43:0]   D,
-  input  logic [43:0]   BWEB,
-  output logic [43:0]   Q
+  input  logic [127:0]  D,
+  input  logic [127:0]  BWEB,
+  output logic [127:0]  Q
 );
 
   // replace "generic64x44RAM" with "TS1N..64X44.." module from your memory vendor

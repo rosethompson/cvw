@@ -1,7 +1,10 @@
 ///////////////////////////////////////////
-// ram1p1rwbe_64x23.sv
+// ram1p1rwbe_64x43.sv
 //
-// Purpose: 64x23 single-port SRAM macro wrapper.
+// Written:  James Stine james.stine@okstate.edu 28 January 2023
+// Modified: David Harris Rose Thompson
+//
+// Purpose: 64x43 single-port SRAM macro wrapper.
 //
 // A component of the CORE-V-WALLY configurable RISC-V project.
 // https://github.com/openhwfoundation/cvw
@@ -11,20 +14,18 @@
 // SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 ////////////////////////////////////////////////////////////////////////////////////////////////
 
-module ram1p1rwbe_64x23(
+module ram1p1rwbe_64x43(
   input  logic          CLK,
   input  logic          CEB,
   input  logic          WEB,
   input  logic [5:0]    A,
-  input  logic [22:0]   D,
-  input  logic [22:0]   BWEB,
-  output logic [22:0]   Q
+  input  logic [127:0]  D,
+  input  logic [127:0]  BWEB,
+  output logic [127:0]  Q
 );
 
-  logic [44:0] Dfull, BWEBfull, Qfull;
-  assign Dfull = {22'b0, D};
-  assign BWEBfull = {22'b0, BWEB};
-  TS1N28HPCPSVTB64X45M4SW sramIP(.CLK, .CEB, .WEB, .A, .D(Dfull), .BWEB(BWEBfull), .Q(Qfull));
-  assign Q = Qfull[22:0];
+  // replace "generic64x43RAM" with "TS1N..64X43.." module from your memory vendor
+  // generic64x43RAM sramIP (.CLK, .CEB, .WEB, .A, .D, .BWEB, .Q);
+  TS1N28HPCPSVTB64X43M4SW sramIP(.CLK, .CEB, .WEB, .A, .D, .BWEB, .Q);
 
 endmodule
