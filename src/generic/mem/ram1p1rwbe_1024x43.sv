@@ -18,7 +18,7 @@ module ram1p1rwbe_1024x43(
   input  logic          CLK,
   input  logic          CEB,
   input  logic          WEB,
-  input  logic [5:0]    A,
+  input  logic [9:0]    A,
   input  logic [42:0]  D,
   input  logic [42:0]  BWEB,
   output logic [42:0]  Q

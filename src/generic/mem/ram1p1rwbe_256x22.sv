@@ -18,7 +18,7 @@ module ram1p1rwbe_256x22(
   input  logic          CLK,
   input  logic          CEB,
   input  logic          WEB,
-  input  logic [5:0]    A,
+  input  logic [7:0]    A,
   input  logic [22-1:0]  D,
   input  logic [22-1:0]  BWEB,
   output logic [22-1:0]  Q

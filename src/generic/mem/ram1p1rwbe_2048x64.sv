@@ -18,7 +18,7 @@ module ram1p1rwbe_2048x64(
   input  logic          CLK,
   input  logic          CEB,
   input  logic          WEB,
-  input  logic [5:0]    A,
+  input  logic [10:0]    A,
   input  logic [64-1:0]  D,
   input  logic [64-1:0]  BWEB,
   output logic [64-1:0]  Q
